@@ -1,0 +1,33 @@
+# Security audit — Core foundation
+
+**Scope:** source review of the cross-platform Core URL policy, in-memory download queue, and xUnit tests on `feature/cross-platform-core`.
+
+**Status:** partial code audit. This document is not a penetration-test report and does not certify the application as secure.
+
+## Changes made in this audit
+
+- The queue's `GetAll()` method now returns `DownloadRequestSummary`, which excludes the complete source URI, query string, and path. The full URI remains transient runtime data for the transfer layer.
+- IPv6 destination classification now rejects additional special-purpose and transition ranges, including the 2001:0000/23 block and 2002::/16 (6to4).
+- Hostname normalization rejects an empty hostname after trimming and trailing-dot normalization.
+- Regression tests were added for special-purpose IPv6 ranges, IPv4-mapped private IPv6 addresses, invalid allow-list hostnames, and URL-free queue summaries.
+
+## Important risks still open
+
+These are requirements for the transport and storage layers; the current Core URL policy alone does not mitigate them.
+
+1. **DNS rebinding / TOCTOU:** resolving a hostname and checking its IP is insufficient if the HTTP client resolves it again. The transport must resolve once, reject the entire answer set if any address is non-public (for public HTTPS), and connect to one of the exact validated IPs while preserving the original hostname for TLS SNI and certificate validation. Revalidate every new connection.
+2. **Redirects:** automatic redirects must be disabled. Each redirect target must be parsed, re-approved, and routed through the selected privacy transport before following it. Never downgrade public HTTPS to HTTP.
+3. **Tor strict mode:** use a real SOCKS5 implementation with remote DNS (hostname passed through SOCKS5), and fail closed. No direct-network fallback, including on proxy startup, DNS, or connection errors.
+4. **IPv6 classification:** the current helper is deliberately conservative but is not a substitute for a maintained IANA special-purpose address registry or connection-time enforcement. Keep it deny-by-default and add coverage as the registry changes.
+5. **File writes:** the download implementation must canonicalize the destination, prevent path traversal and symlink/reparse-point escapes, use safe temporary files, and enforce configured size limits before finalizing.
+6. **Response handling:** enforce maximum header and body sizes, timeouts, redirect limits, and safe filename handling. Treat MIME type and extension as untrusted metadata.
+7. **Secrets and logs:** never persist full URLs, credentials, cookies, authorization headers, or Tor control secrets. Redact exception messages and request headers before logging.
+8. **Source approval:** implementations of `ISourceApproval` must store canonical values from `UrlPolicy.NormalizeSourceHost`; do not accept suffix, wildcard, or substring matching.
+9. **Tor managed binaries:** verify official release provenance and cryptographic hashes/signatures before execution. Run with least privilege and verify process readiness.
+10. **OS kill switch:** a C# proxy setting is not a kill switch. OS firewall rules and leak tests are required before claiming network-level leak prevention.
+
+## Verification
+
+- GitHub Actions workflow `Core CI` builds and tests on Ubuntu and Windows.
+- The security changes trigger new CI runs. Their final results must be checked before treating this revision as verified.
+- No claim is made here that DNS, IPv4/IPv6, or Tor traffic is leak-proof; those tests require the transport implementation.
