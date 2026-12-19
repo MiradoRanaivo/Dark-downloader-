@@ -88,6 +88,77 @@ public sealed class DownloadEngine
         }
     }
 
+
+    /// <summary>
+    /// Resumes a previously persisted partial transfer. The stored request must
+    /// still be approved; redirects are re-inspected and re-approved, and bytes
+    /// are appended only after strict 206/Content-Range/validator verification.
+    /// </summary>
+    public async Task<StoredDownload> ResumeAsync(
+        Guid requestId,
+        PartialDownloadStore partialStore,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(partialStore);
+        var request = _queue.BeginDownload(requestId, _approvedSources);
+        try
+        {
+            var state = await partialStore.LoadAsync(requestId, cancellationToken).ConfigureAwait(false)
+                ?? throw new InvalidOperationException("No resumable partial download exists for this request.");
+            if (!string.Equals(state.Host, request.Host, StringComparison.Ordinal) ||
+                state.BytesReceived <= 0 || state.BytesReceived >= state.TotalBytes)
+                throw new InvalidDataException("Partial state does not match this request or is not resumable.");
+            if (state.TotalBytes > _maximumBytes)
+                throw new InvalidDataException("The partial download exceeds the configured size limit.");
+
+            var current = UrlPolicy.Inspect(request.Source.AbsoluteUri);
+            var redirects = 0;
+            while (true)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                using var response = await _transport.SendAsync(
+                    new OutboundRequest(current, HttpMethod.Get, state.BytesReceived, state.Validator.Value),
+                    _route, cancellationToken).ConfigureAwait(false);
+
+                if (IsRedirect(response.StatusCode))
+                {
+                    if (!response.Headers.TryGetValue("Location", out var locations) ||
+                        locations.Count != 1 || string.IsNullOrWhiteSpace(locations[0]))
+                        throw new InvalidDataException("Redirect response has no unambiguous Location header.");
+                    current = RedirectPolicy.InspectTarget(
+                        current.Uri, locations[0], _approvedSources, redirects, _maximumRedirects);
+                    redirects++;
+                    continue;
+                }
+
+                var range = PartialContentValidator.Validate(
+                    response.StatusCode, response.Headers, state.BytesReceived, state.Validator);
+                if (range.Total != state.TotalBytes || range.End != state.TotalBytes - 1 ||
+                    range.Length > _maximumBytes - state.BytesReceived)
+                    throw new InvalidDataException("The resumed response does not complete the expected bounded representation.");
+
+                _queue.MarkDownloading(requestId);
+                state = await partialStore.AppendValidatedAsync(
+                    state, range, response.Content, _maximumBytes, cancellationToken).ConfigureAwait(false);
+                if (state.BytesReceived != state.TotalBytes)
+                    throw new EndOfStreamException("The resumed transfer did not complete the stored representation.");
+
+                var stored = await _writer.PublishPartialAsync(
+                    partialStore.GetPartialPath(requestId), state.FileName,
+                    state.TotalBytes, _maximumBytes, cancellationToken).ConfigureAwait(false);
+                partialStore.Delete(requestId);
+                _queue.Complete(requestId, stored.FileName);
+                return stored;
+            }
+        }
+        catch
+        {
+            try { _queue.Fail(requestId); }
+            catch (InvalidOperationException) { /* Preserve the original failure. */ }
+            throw;
+        }
+    }
+
     private static bool IsRedirect(HttpStatusCode status) =>
         status is HttpStatusCode.MovedPermanently or HttpStatusCode.Found or
             HttpStatusCode.SeeOther or HttpStatusCode.TemporaryRedirect or
