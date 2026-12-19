@@ -8,6 +8,7 @@ public enum DownloadStatus
 {
     Pending,
     Approved,
+    Denied,
     Queued,
     Connecting,
     Downloading,
