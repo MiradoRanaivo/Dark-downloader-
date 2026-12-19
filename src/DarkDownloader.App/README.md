@@ -11,7 +11,7 @@ Cross-platform Avalonia desktop shell for Windows and Linux.
 - Adding or approving a URL never starts network activity.
 
 ## Runtime integration status
-The UI shell currently exposes safe queue and source-decision operations only. It does not yet execute downloads. The Core currently has a Tor SOCKS5 external transport, but no verified Direct transport or managed-Tor lifecycle implementation. The current runtime composition is not yet wired to the UI. A future runtime must provide a transport matching the selected route and must fail closed. Do not add an automatic direct fallback.
+The UI shell currently exposes safe queue and source-decision operations only. It does not yet execute downloads. The Core now contains a Direct HTTPS transport with connection-time DNS answer checks and exact-IP socket connection, plus the Tor SOCKS5 external transport. Neither transport has yet been wired to the desktop UI. Managed-Tor lifecycle and OS firewall/kill-switch integration are not implemented. The current runtime composition is not yet wired to the UI. A future runtime must provide a transport matching the selected route and must fail closed. Do not add an automatic direct fallback.
 
 ## Build/run with .NET 11 SDK
 ```sh
