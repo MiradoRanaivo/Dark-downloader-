@@ -44,7 +44,7 @@ public sealed class RedirectPolicyTests
     [Fact]
     public void RejectsHttpsDowngrade()
     {
-        Assert.Throws<ArgumentException>(() =>
+        Assert.Throws<InvalidOperationException>(() =>
             RedirectPolicy.InspectTarget(new Uri("https://media.example/start"),
                 "http://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.onion/file",
                 new ApprovedHosts("media.example", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.onion"), 0));
