@@ -89,9 +89,7 @@ public partial class MainWindow : Window
         {
             StatusText.Text = $"Unable to deny request: {ex.Message}";
         }
-        OnSelectionChanged(this, new SelectionChangedEventArgs(
-            Avalonia.Controls.Primitives.SelectableItemsControl.SelectionChanged,
-            Array.Empty<object>(), Array.Empty<object>()));
+        UpdateSelectionButtons();
     }
 
     private void ReplaceRow(DownloadRequest item)
