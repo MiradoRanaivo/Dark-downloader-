@@ -35,6 +35,15 @@
 - Tests cover successful writing/hash calculation, existing-file preservation, size-limit cleanup, and filename sanitization.
 - **Remaining boundary:** this class assumes the selected destination directory itself is trusted. It does not defend against an attacker concurrently replacing that directory or its ancestors with symlinks/reparse points. A future platform-specific hardened directory handle implementation is required before claiming resistance to hostile local filesystem races.
 
+## Download orchestration added
+
+- Added `DownloadEngine` to connect the approved in-memory queue, selected `IOutboundTransport`, redirect policy and safe storage writer.
+- The engine re-inspects the starting URL, sends one request at a time, handles only the standard redirect status codes, requires exactly one Location header, and re-inspects/re-approves every redirect before issuing another request.
+- It refuses HTTPS downgrade through `RedirectPolicy`, enforces a configured redirect limit, accepts only HTTP 200 for a fresh download, checks a valid Content-Length against the configured size ceiling, and still relies on `SafeDownloadWriter` to enforce the limit while streaming when Content-Length is missing or dishonest.
+- The caller must provide the privacy route and transport. The engine does not substitute a direct transport if the selected Tor route fails.
+- Tests cover a successful approved transfer, refusal of an unapproved redirect target, and early rejection of an oversized Content-Length.
+- **Remaining limits:** the engine currently supports fresh GET downloads only. Resume/range validation, persistent history, content classification, response timeouts beyond the transport, and cancellation-specific queue status are not yet implemented. A malformed Content-Length is ignored as a hint, but the streaming byte limit remains authoritative.
+
 ## Important risks still open
 
 These are requirements for the transport and storage layers; the current Core URL policy alone does not mitigate them.
