@@ -15,6 +15,7 @@
 
 - Added `NetworkRoutePolicy` with explicit Direct and TorStrict modes. TorStrict requires choosing External or Managed and its contract forbids direct fallback.
 - Added `IOutboundTransport`, `OutboundRequest`, and disposable `OutboundResponse` contracts. The interface documents manual redirect handling, remote DNS for Tor SOCKS5, connection-time IP pinning, and normal TLS validation.
+- Added a low-level `TorSocks5Connector` that sends destination hostnames using SOCKS5 domain-address mode (ATYP=3), accepts only a loopback proxy IP, restricts destination ports to 80/443, uses a bounded handshake timeout, and fails closed if the proxy does not accept no-auth SOCKS5.
 - `InspectedUrl` now has an internal constructor, preventing callers in other assemblies from forging a supposedly inspected URL.
 - These are API contracts only. No concrete HTTP/SOCKS5 transport has been implemented yet, so they do not themselves provide network protection.
 
