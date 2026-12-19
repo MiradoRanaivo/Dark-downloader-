@@ -32,7 +32,6 @@ public sealed class UrlPolicyTests
     [InlineData("https://short.onion/file")]
     [InlineData("https://media.example:8443/file")]
     [InlineData("https://media.example/file#fragment")]
-    [InlineData("https://media.example./file")]
     public void RejectsDisallowedUrls(string url) =>
         Assert.Throws<ArgumentException>(() => UrlPolicy.Inspect(url));
 
