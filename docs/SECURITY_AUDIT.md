@@ -17,9 +17,9 @@
 - Added `IOutboundTransport`, `OutboundRequest`, and disposable `OutboundResponse` contracts. The interface documents manual redirect handling, remote DNS for Tor SOCKS5, connection-time IP pinning, and normal TLS validation.
 - Added a low-level `TorSocks5Connector` that sends destination hostnames using SOCKS5 domain-address mode (ATYP=3), accepts only a loopback proxy IP, restricts destination ports to 80/443, uses a bounded handshake timeout, and fails closed if the proxy does not accept no-auth SOCKS5.
 - `InspectedUrl` now has an internal constructor, preventing callers in other assemblies from forging a supposedly inspected URL.
-- The SOCKS5 connector is a tested low-level handshake component, not a complete HTTP transport. It is not yet wired into an `IOutboundTransport` implementation, so application downloads are not yet routed through Tor and these additions do not themselves provide end-to-end network protection.
+- Added `TorSocks5HttpTransport`, an HTTP/1.1 transport wired through `SocketsHttpHandler.ConnectCallback` and the SOCKS5 connector. It passes destination hostnames to SOCKS5 (remote DNS), disables system proxy use, cookies, automatic redirects and automatic decompression, and has no direct fallback. Its current supported route is TorStrict with an external Tor SOCKS5 listener. The managed Tor provider and Direct transport are not implemented.
 
-## Important risks still open
+## Current transport limits and remaining risks\n\n- The HTTP transport is covered by a local fake-SOCKS integration test, but it has not yet been exercised against a real Tor daemon or public/onion services. This is not proof against DNS, IPv4/IPv6, or operating-system-level leaks.\n- Redirect responses are returned to the caller and are not followed. A higher-level workflow must inspect and re-approve every redirect before issuing another request.\n- The transport currently handles one HTTP response at a time; safe file creation, size limits, content classification, hashing, resume validation, and persistent download state remain separate work.\n- The Tor Managed provider, Direct transport with validated-IP pinning, and OS firewall kill switch are not implemented.\n\n## Important risks still open
 
 These are requirements for the transport and storage layers; the current Core URL policy alone does not mitigate them.
 
