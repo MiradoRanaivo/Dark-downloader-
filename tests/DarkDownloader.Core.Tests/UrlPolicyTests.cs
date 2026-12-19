@@ -32,6 +32,7 @@ public sealed class UrlPolicyTests
     [InlineData("https://short.onion/file")]
     [InlineData("https://media.example:8443/file")]
     [InlineData("https://media.example/file#fragment")]
+    [InlineData("https://media.example./file")]
     public void RejectsDisallowedUrls(string url) =>
         Assert.Throws<ArgumentException>(() => UrlPolicy.Inspect(url));
 
@@ -44,6 +45,9 @@ public sealed class UrlPolicyTests
     [InlineData("fc00::1")]
     [InlineData("fe80::1")]
     [InlineData("2001:db8::1")]
+    [InlineData("2001:10::1")]
+    [InlineData("2001:20::1")]
+    [InlineData("2002:0808:0808::1")]
     public void RejectsNonPublicAddresses(string value) =>
         Assert.False(UrlPolicy.IsPublicAddress(IPAddress.Parse(value)));
 
@@ -55,8 +59,21 @@ public sealed class UrlPolicyTests
         Assert.True(UrlPolicy.IsPublicAddress(IPAddress.Parse(value)));
 
     [Fact]
+    public void RejectsIpv4MappedPrivateIpv6Address() =>
+        Assert.False(UrlPolicy.IsPublicAddress(IPAddress.Parse("::ffff:127.0.0.1")));
+
+    [Fact]
     public void NormalizesInternationalHostname()
     {
         Assert.Equal("xn--bcher-kva.example", UrlPolicy.NormalizeSourceHost("bücher.example"));
     }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData(".")]
+    [InlineData("*.example.com")]
+    [InlineData("example.com/path")]
+    [InlineData("127.0.0.1")]
+    public void RejectsInvalidApprovedHostnames(string host) =>
+        Assert.Throws<ArgumentException>(() => UrlPolicy.NormalizeSourceHost(host));
 }
