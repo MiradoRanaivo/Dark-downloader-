@@ -79,6 +79,24 @@ public sealed class DownloadQueue
         }
     }
 
+
+    /// <summary>
+    /// Re-authorizes a failed or paused request for an explicit resume attempt.
+    /// The source approval is checked again; no network action is performed here.
+    /// </summary>
+    public DownloadRequest PrepareResume(Guid id, ISourceApproval sources)
+    {
+        ArgumentNullException.ThrowIfNull(sources);
+        lock (_gate)
+        {
+            var item = GetLocked(id);
+            Require(item.Status is DownloadStatus.Approved or DownloadStatus.Failed or DownloadStatus.Paused,
+                "Only an approved, failed or paused request can be resumed.");
+            Require(sources.Contains(item.Host), "The source is no longer approved.");
+            return Set(item with { Status = DownloadStatus.Approved });
+        }
+    }
+
     public DownloadRequest BeginDownload(Guid id, ISourceApproval sources)
     {
         ArgumentNullException.ThrowIfNull(sources);
