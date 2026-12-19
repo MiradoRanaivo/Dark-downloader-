@@ -23,3 +23,23 @@ strict mode.
 
 The download queue is in-memory. Full source URLs are not part of the
 persistable `DownloadItem` model or audit contract.
+
+## Resuming a partial transfer
+
+The engine exposes `ResumeAsync(requestId, partialStore)` for a partial state
+already present in `PartialDownloadStore`. It re-checks source approval, sends
+`Range` and `If-Range` through the selected transport, re-authorizes every
+redirect, requires a matching HTTP 206 / Content-Range / representation
+validator, appends only validated bytes, then hashes and publishes the completed
+file without overwriting an existing destination.
+
+A failed or paused queue item can be explicitly re-authorized for another
+resume attempt; approval is checked again. A changed validator, HTTP 200,
+incorrect range, short body, or oversized body fails closed and does not append
+unvalidated bytes.
+
+**Not yet automatic:** fresh downloads do not yet create resumable state as
+they stream, and the queue itself is in-memory. The caller must create/manage a
+partial state through `PartialDownloadStore`; process-restart recovery of the
+request/approval is not implemented. Do not describe this as automatic pause /
+resume yet.
