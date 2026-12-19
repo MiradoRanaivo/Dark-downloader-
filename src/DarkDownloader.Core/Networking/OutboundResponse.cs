@@ -1,11 +1,11 @@
+using System.Collections.ObjectModel;
 using System.Net;
 
 namespace DarkDownloader.Core.Networking;
 
 /// <summary>
-/// Owns the response content stream. Dispose it to release the underlying
-/// connection. ResponseUri and headers are transient and must not be logged
-/// without redaction.
+/// Owns the response content stream. ResponseUri and headers are transient and
+/// must not be logged without redaction. Header values are snapshotted on input.
 /// </summary>
 public sealed class OutboundResponse : IDisposable, IAsyncDisposable
 {
@@ -24,14 +24,29 @@ public sealed class OutboundResponse : IDisposable, IAsyncDisposable
         ArgumentNullException.ThrowIfNull(headers);
         ArgumentNullException.ThrowIfNull(content);
 
-        if (!responseUri.IsAbsoluteUri || responseUri.Scheme is not ("http" or "https"))
-            throw new ArgumentException("The response URI must be an absolute HTTP(S) URI.", nameof(responseUri));
+        if (!responseUri.IsAbsoluteUri ||
+            responseUri.Scheme is not ("http" or "https") ||
+            !string.IsNullOrEmpty(responseUri.UserInfo))
+            throw new ArgumentException("The response URI must be an absolute HTTP(S) URI without user information.", nameof(responseUri));
+        if ((int)statusCode is < 100 or > 599)
+            throw new ArgumentOutOfRangeException(nameof(statusCode));
         if (!content.CanRead)
             throw new ArgumentException("The response content stream must be readable.", nameof(content));
 
+        var snapshot = new Dictionary<string, IReadOnlyList<string>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var header in headers)
+        {
+            if (string.IsNullOrWhiteSpace(header.Key) ||
+                header.Key.Contains('\r') || header.Key.Contains('\n') ||
+                header.Value is null)
+                throw new ArgumentException("A response header is invalid.", nameof(headers));
+
+            snapshot.Add(header.Key, Array.AsReadOnly(header.Value.ToArray()));
+        }
+
         StatusCode = statusCode;
         ResponseUri = responseUri;
-        Headers = headers;
+        Headers = new ReadOnlyDictionary<string, IReadOnlyList<string>>(snapshot);
         Content = content;
     }
 
