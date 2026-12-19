@@ -1,0 +1,136 @@
+using System.Security.Cryptography;
+using System.Text;
+
+namespace DarkDownloader.Core.Downloads;
+
+/// <summary>Result of a completed, size-limited download write.</summary>
+public sealed record StoredDownload(string FileName, string FullPath, long BytesWritten, string Sha256);
+
+/// <summary>
+/// Writes an untrusted response stream into a user-selected directory.
+/// A temporary file is created in that directory and moved into place only
+/// after the stream has completed and its SHA-256 has been calculated.
+/// Existing files are never overwritten.
+/// </summary>
+public sealed class SafeDownloadWriter
+{
+    private const int BufferSize = 64 * 1024;
+    private readonly string _rootDirectory;
+
+    public SafeDownloadWriter(string destinationDirectory)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(destinationDirectory);
+        _rootDirectory = Path.GetFullPath(destinationDirectory);
+        Directory.CreateDirectory(_rootDirectory);
+    }
+
+    public async Task<StoredDownload> WriteAsync(
+        Stream source,
+        string suggestedFileName,
+        long maximumBytes,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        if (!source.CanRead) throw new ArgumentException("Source stream must be readable.", nameof(source));
+        if (maximumBytes <= 0) throw new ArgumentOutOfRangeException(nameof(maximumBytes));
+
+        var safeName = SanitizeFileName(suggestedFileName);
+        var temporaryPath = Path.Combine(_rootDirectory, $".darkdl-{Guid.NewGuid():N}.part");
+        long total = 0;
+
+        try
+        {
+            string digest;
+            await using (var destination = new FileStream(
+                temporaryPath, FileMode.CreateNew, FileAccess.Write, FileShare.None,
+                BufferSize, FileOptions.Asynchronous | FileOptions.SequentialScan))
+            using (var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256))
+            {
+                var buffer = new byte[BufferSize];
+                while (true)
+                {
+                    var read = await source.ReadAsync(buffer.AsMemory(), cancellationToken).ConfigureAwait(false);
+                    if (read == 0) break;
+
+                    if (read > maximumBytes - total)
+                        throw new InvalidDataException("Download exceeds the configured size limit.");
+
+                    await destination.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
+                    hash.AppendData(buffer, 0, read);
+                    total += read;
+                }
+
+                await destination.FlushAsync(cancellationToken).ConfigureAwait(false);
+                digest = Convert.ToHexString(hash.GetHashAndReset()).ToLowerInvariant();
+            }
+
+            var (finalName, finalPath) = ReserveFinalPath(safeName);
+            File.Move(temporaryPath, finalPath, overwrite: false);
+            return new StoredDownload(finalName, finalPath, total, digest);
+        }
+        catch
+        {
+            TryDelete(temporaryPath);
+            throw;
+        }
+    }
+
+    public static string SanitizeFileName(string suggestedFileName)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(suggestedFileName);
+
+        var builder = new StringBuilder(Math.Min(suggestedFileName.Length, 180));
+        foreach (var character in suggestedFileName)
+        {
+            if (builder.Length >= 180) break;
+            if (char.IsControl(character) || character is '/' or '\\' or ':' ||
+                Path.GetInvalidFileNameChars().Contains(character))
+                builder.Append('_');
+            else
+                builder.Append(character);
+        }
+
+        var result = builder.ToString().Trim().TrimEnd('.');
+        if (string.IsNullOrWhiteSpace(result) || result is "." or "..")
+            result = "download";
+
+        var stem = Path.GetFileNameWithoutExtension(result);
+        var reserved = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "CON", "PRN", "AUX", "NUL",
+            "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+            "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"
+        };
+        if (reserved.Contains(stem)) result = "_" + result;
+        return result;
+    }
+
+    private (string Name, string Path) ReserveFinalPath(string safeName)
+    {
+        var stem = Path.GetFileNameWithoutExtension(safeName);
+        var extension = Path.GetExtension(safeName);
+        for (var index = 0; index < 10_000; index++)
+        {
+            var candidate = index == 0 ? safeName : $"{stem} ({index}){extension}";
+            var fullPath = Path.GetFullPath(Path.Combine(_rootDirectory, candidate));
+            var prefix = _rootDirectory.EndsWith(Path.DirectorySeparatorChar)
+                ? _rootDirectory
+                : _rootDirectory + Path.DirectorySeparatorChar;
+            if (!fullPath.StartsWith(prefix, OperatingSystem.IsWindows()
+                    ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+                throw new IOException("Resolved destination escaped the selected directory.");
+
+            if (!File.Exists(fullPath) && !Directory.Exists(fullPath))
+                return (candidate, fullPath);
+        }
+
+        throw new IOException("Could not reserve a unique destination filename.");
+    }
+
+    private static void TryDelete(string path)
+    {
+        try { if (File.Exists(path)) File.Delete(path); }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+    }
+}
