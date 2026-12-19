@@ -100,6 +100,7 @@ public sealed class DownloadEngine
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(partialStore);
+        _queue.PrepareResume(requestId, _approvedSources);
         var request = _queue.BeginDownload(requestId, _approvedSources);
         try
         {
