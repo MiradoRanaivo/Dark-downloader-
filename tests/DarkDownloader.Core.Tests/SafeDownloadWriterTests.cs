@@ -1,0 +1,77 @@
+using System.Security.Cryptography;
+using System.Text;
+using DarkDownloader.Core.Downloads;
+using Xunit;
+
+namespace DarkDownloader.Core.Tests;
+
+public sealed class SafeDownloadWriterTests
+{
+    [Fact]
+    public async Task WritesFileAndReturnsSha256()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "darkdl-tests", Guid.NewGuid().ToString("N"));
+        try
+        {
+            var bytes = Encoding.UTF8.GetBytes("safe download content");
+            await using var input = new MemoryStream(bytes);
+            var result = await new SafeDownloadWriter(root).WriteAsync(input, "report.txt", 1024);
+
+            Assert.Equal("report.txt", result.FileName);
+            Assert.Equal(bytes.Length, result.BytesWritten);
+            Assert.Equal(Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant(), result.Sha256);
+            Assert.Equal(bytes, await File.ReadAllBytesAsync(result.FullPath));
+        }
+        finally
+        {
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task NeverOverwritesExistingFile()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "darkdl-tests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            await File.WriteAllTextAsync(Path.Combine(root, "data.bin"), "existing");
+            await using var input = new MemoryStream(Encoding.UTF8.GetBytes("new"));
+            var result = await new SafeDownloadWriter(root).WriteAsync(input, "data.bin", 100);
+
+            Assert.Equal("data (1).bin", result.FileName);
+            Assert.Equal("existing", await File.ReadAllTextAsync(Path.Combine(root, "data.bin")));
+            Assert.Equal("new", await File.ReadAllTextAsync(result.FullPath));
+        }
+        finally
+        {
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task RejectsOversizedStreamAndRemovesTemporaryFile()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "darkdl-tests", Guid.NewGuid().ToString("N"));
+        try
+        {
+            await using var input = new MemoryStream(new byte[20]);
+            await Assert.ThrowsAsync<InvalidDataException>(() =>
+                new SafeDownloadWriter(root).WriteAsync(input, "large.bin", 10));
+            Assert.Empty(Directory.EnumerateFiles(root));
+        }
+        finally
+        {
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData("../escape.txt", ".._escape.txt")]
+    [InlineData("folder\\secret.txt", "folder_secret.txt")]
+    [InlineData("CON.txt", "_CON.txt")]
+    public void SanitizesUntrustedNames(string input, string expected)
+    {
+        Assert.Equal(expected, SafeDownloadWriter.SanitizeFileName(input));
+    }
+}
