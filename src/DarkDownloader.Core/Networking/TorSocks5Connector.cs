@@ -13,6 +13,7 @@ namespace DarkDownloader.Core.Networking;
 /// </summary>
 public sealed class TorSocks5Connector
 {
+    private static readonly TimeSpan HandshakeTimeout = TimeSpan.FromSeconds(15);
     public async Task<Socks5Connection> ConnectAsync(
         string destinationHost,
         int destinationPort,
@@ -22,8 +23,8 @@ public sealed class TorSocks5Connector
         ArgumentNullException.ThrowIfNull(proxyEndpoint);
 
         var host = UrlPolicy.NormalizeSourceHost(destinationHost);
-        if (destinationPort is < 1 or > 65535)
-            throw new ArgumentOutOfRangeException(nameof(destinationPort));
+        if (destinationPort is not (80 or 443))
+            throw new ArgumentOutOfRangeException(nameof(destinationPort), "Only standard HTTP and HTTPS destination ports are allowed.");
         if (!IPAddress.IsLoopback(proxyEndpoint.Address) || proxyEndpoint.Port is < 1 or > 65535)
             throw new ArgumentException("The Tor SOCKS endpoint must be a loopback IP and a valid port.", nameof(proxyEndpoint));
 
@@ -31,13 +32,17 @@ public sealed class TorSocks5Connector
         if (hostBytes.Length is < 1 or > 255)
             throw new ArgumentException("The destination hostname is too long for SOCKS5.", nameof(destinationHost));
 
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(HandshakeTimeout);
+        var token = timeout.Token;
+
         var client = new TcpClient(proxyEndpoint.AddressFamily) { NoDelay = true };
         try
         {
-            await client.ConnectAsync(proxyEndpoint, cancellationToken).ConfigureAwait(false);
+            await client.ConnectAsync(proxyEndpoint, token).ConfigureAwait(false);
             var stream = client.GetStream();
 
-            await stream.WriteAsync(new byte[] { 0x05, 0x01, 0x00 }, cancellationToken).ConfigureAwait(false);
+            await stream.WriteAsync(new byte[] { 0x05, 0x01, 0x00 }, token).ConfigureAwait(false);
             var greeting = new byte[2];
             await stream.ReadExactlyAsync(greeting, cancellationToken).ConfigureAwait(false);
             if (greeting[0] != 0x05 || greeting[1] != 0x00)
