@@ -11,6 +11,13 @@
 - Hostname normalization rejects an empty hostname after trimming and trailing-dot normalization.
 - Regression tests were added for special-purpose IPv6 ranges, IPv4-mapped private IPv6 addresses, invalid allow-list hostnames, and URL-free queue summaries.
 
+## Network contract added
+
+- Added `NetworkRoutePolicy` with explicit Direct and TorStrict modes. TorStrict requires choosing External or Managed and its contract forbids direct fallback.
+- Added `IOutboundTransport`, `OutboundRequest`, and disposable `OutboundResponse` contracts. The interface documents manual redirect handling, remote DNS for Tor SOCKS5, connection-time IP pinning, and normal TLS validation.
+- `InspectedUrl` now has an internal constructor, preventing callers in other assemblies from forging a supposedly inspected URL.
+- These are API contracts only. No concrete HTTP/SOCKS5 transport has been implemented yet, so they do not themselves provide network protection.
+
 ## Important risks still open
 
 These are requirements for the transport and storage layers; the current Core URL policy alone does not mitigate them.
