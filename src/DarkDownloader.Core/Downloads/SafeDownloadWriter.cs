@@ -75,6 +75,63 @@ public sealed class SafeDownloadWriter
         }
     }
 
+
+    /// <summary>
+    /// Publishes a completed partial file into the destination directory. The
+    /// source is copied to a destination-local temporary file, size-checked and
+    /// hashed before an atomic no-overwrite move.
+    /// </summary>
+    public async Task<StoredDownload> PublishPartialAsync(
+        string partialPath,
+        string suggestedFileName,
+        long expectedBytes,
+        long maximumBytes,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(partialPath);
+        if (expectedBytes < 0 || expectedBytes > maximumBytes || maximumBytes <= 0)
+            throw new ArgumentOutOfRangeException(nameof(expectedBytes));
+
+        var safeName = SanitizeFileName(suggestedFileName);
+        var temporaryPath = Path.Combine(_rootDirectory, $".darkdl-{Guid.NewGuid():N}.part");
+        long total = 0;
+        try
+        {
+            string digest;
+            await using (var source = new FileStream(partialPath, FileMode.Open, FileAccess.Read,
+                FileShare.Read, BufferSize, FileOptions.Asynchronous | FileOptions.SequentialScan))
+            await using (var destination = new FileStream(temporaryPath, FileMode.CreateNew, FileAccess.Write,
+                FileShare.None, BufferSize, FileOptions.Asynchronous | FileOptions.SequentialScan))
+            using (var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256))
+            {
+                var buffer = new byte[BufferSize];
+                while (true)
+                {
+                    var read = await source.ReadAsync(buffer.AsMemory(), cancellationToken).ConfigureAwait(false);
+                    if (read == 0) break;
+                    if (read > maximumBytes - total)
+                        throw new InvalidDataException("Partial download exceeds the configured size limit.");
+                    await destination.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
+                    hash.AppendData(buffer, 0, read);
+                    total += read;
+                }
+                await destination.FlushAsync(cancellationToken).ConfigureAwait(false);
+                digest = Convert.ToHexString(hash.GetHashAndReset()).ToLowerInvariant();
+            }
+
+            if (total != expectedBytes)
+                throw new InvalidDataException("Partial file length does not match its committed metadata.");
+            var (finalName, finalPath) = ReserveFinalPath(safeName);
+            File.Move(temporaryPath, finalPath, overwrite: false);
+            return new StoredDownload(finalName, finalPath, total, digest);
+        }
+        catch
+        {
+            TryDelete(temporaryPath);
+            throw;
+        }
+    }
+
     public static string SanitizeFileName(string suggestedFileName)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(suggestedFileName);
