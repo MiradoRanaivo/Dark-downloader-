@@ -6,6 +6,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "DarkDownloader.Core", "src\
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "DarkDownloader.Core.Tests", "tests\DarkDownloader.Core.Tests\DarkDownloader.Core.Tests.csproj", "{A4A9EAC0-2E74-4B3B-A2A2-00C7A1E9D002}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "DarkDownloader.App", "src\\DarkDownloader.App\\DarkDownloader.App.csproj", "{A4A9EAC0-2E74-4B3B-A2A2-00C7A1E9D003}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -20,5 +22,9 @@ Global
 		{A4A9EAC0-2E74-4B3B-A2A2-00C7A1E9D002}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{A4A9EAC0-2E74-4B3B-A2A2-00C7A1E9D002}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{A4A9EAC0-2E74-4B3B-A2A2-00C7A1E9D002}.Release|Any CPU.Build.0 = Release|Any CPU
+		{A4A9EAC0-2E74-4B3B-A2A2-00C7A1E9D003}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{A4A9EAC0-2E74-4B3B-A2A2-00C7A1E9D003}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{A4A9EAC0-2E74-4B3B-A2A2-00C7A1E9D003}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{A4A9EAC0-2E74-4B3B-A2A2-00C7A1E9D003}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 EndGlobal
