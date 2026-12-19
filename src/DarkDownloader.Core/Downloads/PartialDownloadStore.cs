@@ -146,8 +146,20 @@ public sealed class PartialDownloadStore
         }
 
         var updated = state with { BytesReceived = checked(state.BytesReceived + copied), UpdatedAt = DateTimeOffset.UtcNow };
-        await SaveMetadataAsync(updated, cancellationToken).ConfigureAwait(false);
-        return updated;
+        try
+        {
+            await SaveMetadataAsync(updated, cancellationToken).ConfigureAwait(false);
+            return updated;
+        }
+        catch
+        {
+            // Keep data and metadata in sync if committing the new metadata fails.
+            await using var rollback = new FileStream(partPath, FileMode.Open, FileAccess.Write,
+                FileShare.None, 1, FileOptions.Asynchronous);
+            rollback.SetLength(state.BytesReceived);
+            await rollback.FlushAsync(CancellationToken.None).ConfigureAwait(false);
+            throw;
+        }
     }
 
     public async Task<PartialDownloadState?> LoadAsync(Guid requestId, CancellationToken cancellationToken = default)
