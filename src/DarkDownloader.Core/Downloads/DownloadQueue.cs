@@ -3,12 +3,21 @@ using DarkDownloader.Core.Security;
 namespace DarkDownloader.Core.Downloads;
 
 /// <summary>
-/// In-memory request queue. Source URLs are transient runtime data and are
-/// deliberately excluded from DownloadItem and audit/persistence contracts.
+/// Runtime request containing a transient source URI. Do not serialize or log it.
+/// Use DownloadRequestSummary for UI lists and history.
 /// </summary>
 public sealed record DownloadRequest(
     Guid Id,
     Uri Source,
+    string Host,
+    bool IsOnion,
+    DateTimeOffset SubmittedAt,
+    DownloadStatus Status,
+    string? FileName);
+
+/// <summary>Safe list projection that deliberately excludes the complete source URL.</summary>
+public sealed record DownloadRequestSummary(
+    Guid Id,
     string Host,
     bool IsOnion,
     DateTimeOffset SubmittedAt,
@@ -20,12 +29,17 @@ public sealed class DownloadQueue
     private readonly object _gate = new();
     private readonly Dictionary<Guid, DownloadRequest> _requests = [];
 
-    public IReadOnlyList<DownloadRequest> GetAll()
+    public IReadOnlyList<DownloadRequestSummary> GetAll()
     {
         lock (_gate)
-            return _requests.Values.OrderByDescending(x => x.SubmittedAt).ToArray();
+            return _requests.Values
+                .OrderByDescending(x => x.SubmittedAt)
+                .Select(x => new DownloadRequestSummary(
+                    x.Id, x.Host, x.IsOnion, x.SubmittedAt, x.Status, x.FileName))
+                .ToArray();
     }
 
+    /// <summary>Returns transient runtime data for an explicitly requested item only.</summary>
     public DownloadRequest Get(Guid id)
     {
         lock (_gate) return GetLocked(id);
