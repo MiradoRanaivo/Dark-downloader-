@@ -61,7 +61,7 @@ public sealed class DownloadQueue
         {
             var item = GetLocked(id);
             Require(item.Status == DownloadStatus.Pending, "Only pending requests can be denied.");
-            return Set(item with { Status = DownloadStatus.Cancelled });
+            return Set(item with { Status = DownloadStatus.Denied });
         }
     }
 
