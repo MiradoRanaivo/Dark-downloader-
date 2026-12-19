@@ -48,7 +48,10 @@ public partial class MainWindow : Window
         }
     }
 
-    private void OnSelectionChanged(object? sender, SelectionChangedEventArgs e)
+    private void OnSelectionChanged(object? sender, SelectionChangedEventArgs e) =>
+        UpdateSelectionButtons();
+
+    private void UpdateSelectionButtons()
     {
         var selected = QueueList.SelectedItem as QueueRow;
         var canDecide = selected is not null &&
@@ -70,9 +73,7 @@ public partial class MainWindow : Window
         {
             StatusText.Text = $"Approval refused: {ex.Message}";
         }
-        OnSelectionChanged(this, new SelectionChangedEventArgs(
-            Avalonia.Controls.Primitives.SelectableItemsControl.SelectionChangedEvent,
-            Array.Empty<object>(), Array.Empty<object>()));
+        UpdateSelectionButtons();
     }
 
     private void OnDenyClicked(object? sender, RoutedEventArgs e)
