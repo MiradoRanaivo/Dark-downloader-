@@ -36,4 +36,18 @@ public sealed class DownloadQueueTests
         Assert.Equal(DownloadStatus.Completed, request.Status);
         Assert.Equal("download.bin", request.FileName);
     }
+
+    [Fact]
+    public void ListProjectionDoesNotExposeFullSourceUri()
+    {
+        var queue = new DownloadQueue();
+        var request = queue.Submit("https://media.example/private/path?token=secret");
+        var listed = Assert.Single(queue.GetAll());
+
+        Assert.Equal(request.Id, listed.Id);
+        Assert.Equal("media.example", listed.Host);
+        Assert.DoesNotContain("Source", typeof(DownloadRequestSummary)
+            .GetProperties().Select(property => property.Name));
+        Assert.DoesNotContain("token=secret", listed.ToString(), StringComparison.Ordinal);
+    }
 }
