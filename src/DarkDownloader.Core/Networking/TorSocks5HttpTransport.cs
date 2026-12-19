@@ -86,7 +86,7 @@ public sealed class TorSocks5HttpTransport : IOutboundTransport, IDisposable
                 headers[header.Key] = header.Value.ToArray();
 
             var body = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
-            var ownedBody = new ResponseOwnedStream(body, response, _client);
+            var ownedBody = new ResponseOwnedStream(body, response);
             return new OutboundResponse(response.StatusCode, responseUri, headers, ownedBody);
         }
         catch
@@ -153,14 +153,12 @@ public sealed class TorSocks5HttpTransport : IOutboundTransport, IDisposable
     {
         private readonly Stream _inner;
         private readonly HttpResponseMessage _response;
-        private readonly HttpClient _client;
         private bool _disposed;
 
-        public ResponseOwnedStream(Stream inner, HttpResponseMessage response, HttpClient client)
+        public ResponseOwnedStream(Stream inner, HttpResponseMessage response)
         {
             _inner = inner;
             _response = response;
-            _client = client;
         }
 
         public override bool CanRead => !_disposed && _inner.CanRead;
