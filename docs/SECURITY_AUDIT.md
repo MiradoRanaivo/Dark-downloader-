@@ -23,7 +23,7 @@
 
 - The HTTP transport is covered by a local fake-SOCKS integration test, but it has not yet been exercised against a real Tor daemon or public/onion services. This is not proof against DNS, IPv4/IPv6, or operating-system-level leaks.
 - Redirect responses are returned to the caller and are not followed. Added `RedirectPolicy.InspectTarget` to resolve relative Location values, re-run URL inspection, reject HTTPS downgrade, enforce a bounded redirect count, and require exact-host approval before the caller issues another request. The caller remains responsible for invoking this policy for each redirect.
-- The transport currently handles one HTTP response at a time; safe file creation, size limits, content classification, hashing, resume validation, and persistent download state remain separate work.
+- The transport currently handles one HTTP response at a time; safe file creation, size limits, content classification, hashing, and persistent download state remain separate work.
 - The Tor Managed provider, Direct transport with validated-IP pinning, and OS firewall kill switch are not implemented.
 
 ## Safe download storage added
@@ -42,7 +42,8 @@
 - It refuses HTTPS downgrade through `RedirectPolicy`, enforces a configured redirect limit, accepts only HTTP 200 for a fresh download, checks a valid Content-Length against the configured size ceiling, and still relies on `SafeDownloadWriter` to enforce the limit while streaming when Content-Length is missing or dishonest.
 - The caller must provide the privacy route and transport. The engine does not substitute a direct transport if the selected Tor route fails.
 - Tests cover a successful approved transfer, refusal of an unapproved redirect target, and early rejection of an oversized Content-Length.
-- **Remaining limits:** the engine currently supports fresh GET downloads only. Resume/range validation, persistent history, content classification, response timeouts beyond the transport, and cancellation-specific queue status are not yet implemented. A malformed Content-Length is ignored as a hint, but the streaming byte limit remains authoritative.
+- Added `ResumeValidator` and `PartialContentValidator` as a strict foundation for a future resume flow. It requires HTTP 206, one syntactically valid `Content-Range` with a known total, the exact requested starting offset, a matching strong ETag or Last-Modified value, and a matching Content-Length when present. Weak ETags, ambiguous headers, unknown totals, and mismatches are rejected.
+- **Remaining limits:** the engine still supports fresh GET downloads only. The validator is not yet connected to persistent `.part` files or the engine, and does not itself implement resume. Persistent history, content classification, response timeouts beyond the transport, and cancellation-specific queue status are also not implemented. A malformed Content-Length on fresh downloads is ignored as a hint, but the streaming byte limit remains authoritative.
 
 ## Important risks still open
 
