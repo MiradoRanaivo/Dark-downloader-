@@ -44,7 +44,7 @@ public sealed class TorSocks5Connector
 
             await stream.WriteAsync(new byte[] { 0x05, 0x01, 0x00 }, token).ConfigureAwait(false);
             var greeting = new byte[2];
-            await stream.ReadExactlyAsync(greeting, cancellationToken).ConfigureAwait(false);
+            await stream.ReadExactlyAsync(greeting, token).ConfigureAwait(false);
             if (greeting[0] != 0x05 || greeting[1] != 0x00)
                 throw new IOException("The SOCKS5 proxy does not accept unauthenticated connections.");
 
@@ -57,10 +57,10 @@ public sealed class TorSocks5Connector
             hostBytes.CopyTo(request, 5);
             request[^2] = (byte)(destinationPort >> 8);
             request[^1] = (byte)destinationPort;
-            await stream.WriteAsync(request, cancellationToken).ConfigureAwait(false);
+            await stream.WriteAsync(request, token).ConfigureAwait(false);
 
             var reply = new byte[4];
-            await stream.ReadExactlyAsync(reply, cancellationToken).ConfigureAwait(false);
+            await stream.ReadExactlyAsync(reply, token).ConfigureAwait(false);
             if (reply[0] != 0x05 || reply[2] != 0x00)
                 throw new IOException("The SOCKS5 proxy returned an invalid response.");
             if (reply[1] != 0x00)
@@ -70,12 +70,12 @@ public sealed class TorSocks5Connector
             {
                 0x01 => 4,
                 0x04 => 16,
-                0x03 => await ReadDomainLengthAsync(stream, cancellationToken).ConfigureAwait(false),
+                0x03 => await ReadDomainLengthAsync(stream, token).ConfigureAwait(false),
                 _ => throw new IOException("The SOCKS5 proxy returned an unknown address type.")
             };
 
             var boundAddressAndPort = new byte[addressLength + 2];
-            await stream.ReadExactlyAsync(boundAddressAndPort, cancellationToken).ConfigureAwait(false);
+            await stream.ReadExactlyAsync(boundAddressAndPort, token).ConfigureAwait(false);
 
             return new Socks5Connection(client, stream);
         }
