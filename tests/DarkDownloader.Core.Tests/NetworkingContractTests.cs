@@ -143,4 +143,12 @@ public sealed class NetworkingContractTests
             new TorSocks5Connector().ConnectAsync("example.com", 443,
                 new IPEndPoint(IPAddress.Parse("203.0.113.1"), 9050)));
     }
+
+    [Fact]
+    public async Task TorConnectorRejectsNonStandardDestinationPort()
+    {
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() =>
+            new TorSocks5Connector().ConnectAsync("example.com", 9050,
+                new IPEndPoint(IPAddress.Loopback, 9050)));
+    }
 }
