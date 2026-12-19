@@ -11,7 +11,7 @@ namespace DarkDownloader.App;
 /// </summary>
 public sealed class DownloadRuntime : IDisposable
 {
-    private readonly TorSocks5HttpTransport _transport;
+    private readonly IDisposable _transport;
 
     public DownloadQueue Queue { get; }
     public DownloadEngine Engine { get; }
@@ -20,7 +20,7 @@ public sealed class DownloadRuntime : IDisposable
     private DownloadRuntime(
         DownloadQueue queue,
         DownloadEngine engine,
-        TorSocks5HttpTransport transport,
+        IDisposable transport,
         NetworkRoutePolicy route)
     {
         Queue = queue;
@@ -40,6 +40,31 @@ public sealed class DownloadRuntime : IDisposable
         var queue = new DownloadQueue();
         var route = NetworkRoutePolicy.TorStrict(TorProviderMode.External);
         var transport = new TorSocks5HttpTransport(loopbackSocksEndpoint);
+        try
+        {
+            var engine = new DownloadEngine(
+                queue, approval, transport, route,
+                new SafeDownloadWriter(destinationDirectory), maximumBytes);
+            return new DownloadRuntime(queue, engine, transport, route);
+        }
+        catch
+        {
+            transport.Dispose();
+            throw;
+        }
+    }
+
+
+    public static DownloadRuntime CreateDirect(
+        IEnumerable<string> approvedHosts,
+        string destinationDirectory,
+        long maximumBytes)
+    {
+        ArgumentNullException.ThrowIfNull(approvedHosts);
+        var approval = new ExactHostApproval(approvedHosts);
+        var queue = new DownloadQueue();
+        var route = NetworkRoutePolicy.Direct();
+        var transport = new DirectHttpsTransport();
         try
         {
             var engine = new DownloadEngine(
