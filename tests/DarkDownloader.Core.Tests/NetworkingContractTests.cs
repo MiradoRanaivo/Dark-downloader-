@@ -68,4 +68,28 @@ public sealed class NetworkingContractTests
             new OutboundResponse(HttpStatusCode.OK, new Uri("file:///tmp/data"),
                 new Dictionary<string, IReadOnlyList<string>>(), new MemoryStream()));
     }
+
+    [Fact]
+    public void ResponseRejectsUriWithUserInformation()
+    {
+        Assert.Throws<ArgumentException>(() =>
+            new OutboundResponse(HttpStatusCode.OK, new Uri("https://user:pass@media.example/file"),
+                new Dictionary<string, IReadOnlyList<string>>(), new MemoryStream()));
+    }
+
+    [Fact]
+    public void ResponseSnapshotsHeaderValues()
+    {
+        var values = new List<string> { "private-value" };
+        var headers = new Dictionary<string, IReadOnlyList<string>>
+        {
+            ["ETag"] = values
+        };
+
+        using var response = new OutboundResponse(HttpStatusCode.OK,
+            new Uri("https://media.example/file"), headers, new MemoryStream());
+        values[0] = "changed";
+
+        Assert.Equal("private-value", Assert.Single(response.Headers["ETag"]));
+    }
 }
