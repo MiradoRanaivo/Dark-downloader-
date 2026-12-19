@@ -58,7 +58,7 @@ public static class UrlPolicy
             throw new ArgumentException("An exact hostname without a path or wildcard is required.", nameof(value));
 
         var candidate = value.Trim().TrimEnd('.').ToLowerInvariant();
-        if (candidate.Contains("://", StringComparison.Ordinal) ||
+        if (candidate.Length == 0 || candidate.Contains("://", StringComparison.Ordinal) ||
             candidate.IndexOfAny(['/', '?', '#', '@', '*']) >= 0)
             throw new ArgumentException("Only an exact hostname may be approved.", nameof(value));
 
@@ -84,9 +84,14 @@ public static class UrlPolicy
         return asciiHost;
     }
 
-    /// <summary>Conservative IP classification. Recheck the actual connected IP.</summary>
+    /// <summary>
+    /// Conservative IP classification. Recheck the actual connected IP after
+    /// DNS resolution and bind the connection to that exact validated address.
+    /// </summary>
     public static bool IsPublicAddress(IPAddress address)
     {
+        ArgumentNullException.ThrowIfNull(address);
+
         if (address.IsIPv4MappedToIPv6)
             return IsPublicAddress(address.MapToIPv4());
 
@@ -108,15 +113,18 @@ public static class UrlPolicy
         if (address.AddressFamily != AddressFamily.InterNetworkV6)
             return false;
 
-        // Public IPv6 unicast space is 2000::/3. Explicitly reject known
-        // special-purpose ranges and all non-global address categories.
-        var globalUnicast = (b[0] & 0xE0) == 0x20;
-        var special = (b[0] == 0x20 && b[1] == 0x01 &&
-                       (b[2] == 0x00 || b[2] == 0x02 || b[2] == 0x0D)) ||
-                      (b[0] == 0x3F && b[1] == 0xFF);
-        return globalUnicast && !special &&
-            !address.Equals(IPAddress.IPv6Any) &&
-            !address.Equals(IPAddress.IPv6Loopback) &&
+        // Conservative global-unicast allow range with known special-purpose
+        // and transition ranges denied. This intentionally errs on the safe side.
+        var globalUnicast = (b[0] & 0xE0) == 0x20; // 2000::/3
+        var special2001 = b[0] == 0x20 && b[1] == 0x01 &&
+                          (b[2] <= 0x01 || b[2] == 0x02 || b[2] == 0x0D);
+        var sixToFour = b[0] == 0x20 && b[1] == 0x02; // 2002::/16
+        var documentation = b[0] == 0x20 && b[1] == 0x01 &&
+                            b[2] == 0x0D && b[3] == 0xB8;
+        var benchmarking = b[0] == 0x20 && b[1] == 0x01 &&
+                           b[2] == 0x00 && b[3] == 0x02;
+        return globalUnicast && !special2001 && !sixToFour &&
+            !documentation && !benchmarking &&
             !address.IsIPv6LinkLocal &&
             !address.IsIPv6SiteLocal &&
             !address.IsIPv6Multicast &&
