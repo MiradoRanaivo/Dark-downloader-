@@ -19,7 +19,23 @@
 - `InspectedUrl` now has an internal constructor, preventing callers in other assemblies from forging a supposedly inspected URL.
 - Added `TorSocks5HttpTransport`, an HTTP/1.1 transport wired through `SocketsHttpHandler.ConnectCallback` and the SOCKS5 connector. It passes destination hostnames to SOCKS5 (remote DNS), disables system proxy use, cookies, automatic redirects and automatic decompression, and has no direct fallback. Its current supported route is TorStrict with an external Tor SOCKS5 listener. The managed Tor provider and Direct transport are not implemented.
 
-## Current transport limits and remaining risks\n\n- The HTTP transport is covered by a local fake-SOCKS integration test, but it has not yet been exercised against a real Tor daemon or public/onion services. This is not proof against DNS, IPv4/IPv6, or operating-system-level leaks.\n- Redirect responses are returned to the caller and are not followed. Added `RedirectPolicy.InspectTarget` to resolve relative Location values, re-run URL inspection, reject HTTPS downgrade, enforce a bounded redirect count, and require exact-host approval before the caller issues another request. The caller remains responsible for invoking this policy for each redirect.\n- The transport currently handles one HTTP response at a time; safe file creation, size limits, content classification, hashing, resume validation, and persistent download state remain separate work.\n- The Tor Managed provider, Direct transport with validated-IP pinning, and OS firewall kill switch are not implemented.\n\n## Important risks still open
+## Current transport limits and remaining risks
+
+- The HTTP transport is covered by a local fake-SOCKS integration test, but it has not yet been exercised against a real Tor daemon or public/onion services. This is not proof against DNS, IPv4/IPv6, or operating-system-level leaks.
+- Redirect responses are returned to the caller and are not followed. Added `RedirectPolicy.InspectTarget` to resolve relative Location values, re-run URL inspection, reject HTTPS downgrade, enforce a bounded redirect count, and require exact-host approval before the caller issues another request. The caller remains responsible for invoking this policy for each redirect.
+- The transport currently handles one HTTP response at a time; safe file creation, size limits, content classification, hashing, resume validation, and persistent download state remain separate work.
+- The Tor Managed provider, Direct transport with validated-IP pinning, and OS firewall kill switch are not implemented.
+
+## Safe download storage added
+
+- Added `SafeDownloadWriter`, which writes to a randomly named temporary file inside the selected destination directory and only moves it into the final name after the stream completes.
+- Enforces a caller-supplied positive maximum byte count while streaming; it aborts before writing bytes beyond the limit and removes its temporary file on failure or cancellation.
+- Sanitizes untrusted filenames, replaces path separators/control characters, handles Windows device names on all platforms, and never overwrites an existing file (a numbered name is selected instead).
+- Calculates SHA-256 incrementally and returns the digest with the final path and byte count. No source URL or response headers are persisted by this component.
+- Tests cover successful writing/hash calculation, existing-file preservation, size-limit cleanup, and filename sanitization.
+- **Remaining boundary:** this class assumes the selected destination directory itself is trusted. It does not defend against an attacker concurrently replacing that directory or its ancestors with symlinks/reparse points. A future platform-specific hardened directory handle implementation is required before claiming resistance to hostile local filesystem races.
+
+## Important risks still open
 
 These are requirements for the transport and storage layers; the current Core URL policy alone does not mitigate them.
 
