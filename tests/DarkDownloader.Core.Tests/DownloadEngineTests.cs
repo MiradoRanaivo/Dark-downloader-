@@ -108,4 +108,83 @@ public sealed class DownloadEngineTests
         }
         finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
     }
+
+    [Fact]
+    public async Task ResumesValidatedPartialAndPublishesCompletedFile()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "darkdl-resume", Guid.NewGuid().ToString("N"));
+        var partialRoot = Path.Combine(Path.GetTempPath(), "darkdl-resume-state", Guid.NewGuid().ToString("N"));
+        try
+        {
+            var queue = new DownloadQueue();
+            var request = queue.Submit("https://media.example/files/archive.bin");
+            var allow = new AllowList("media.example");
+            queue.Approve(request.Id, allow);
+
+            var partialStore = new PartialDownloadStore(partialRoot);
+            var validator = new ResumeValidator("ETag", "\"revision-1\"");
+            var state = await partialStore.CreateAsync(
+                request.Id, "media.example", "archive.bin", 6, validator);
+            state = await partialStore.AppendValidatedAsync(
+                state, new ValidatedContentRange(0, 2, 6),
+                new MemoryStream(Encoding.UTF8.GetBytes("abc")), 100);
+
+            var transport = new FakeTransport(Response(HttpStatusCode.PartialContent, request.Source, "def",
+                ("Content-Range", "bytes 3-5/6"),
+                ("Content-Length", "3"),
+                ("ETag", "\"revision-1\"")));
+            var engine = new DownloadEngine(queue, allow, transport,
+                NetworkRoutePolicy.TorStrict(TorProviderMode.External),
+                new SafeDownloadWriter(root), 100);
+
+            var stored = await engine.ResumeAsync(request.Id, partialStore);
+
+            Assert.Equal("abcdef", await File.ReadAllTextAsync(stored.FullPath));
+            Assert.Equal(6, stored.BytesWritten);
+            Assert.Equal(DownloadStatus.Completed, queue.Get(request.Id).Status);
+            Assert.Null(await partialStore.LoadAsync(request.Id));
+            Assert.Equal(1, transport.Calls);
+        }
+        finally
+        {
+            if (Directory.Exists(root)) Directory.Delete(root, true);
+            if (Directory.Exists(partialRoot)) Directory.Delete(partialRoot, true);
+        }
+    }
+
+    [Fact]
+    public async Task ResumeRejectsChangedValidatorWithoutAppendingBytes()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "darkdl-resume", Guid.NewGuid().ToString("N"));
+        var partialRoot = Path.Combine(Path.GetTempPath(), "darkdl-resume-state", Guid.NewGuid().ToString("N"));
+        try
+        {
+            var queue = new DownloadQueue();
+            var request = queue.Submit("https://media.example/files/archive.bin");
+            var allow = new AllowList("media.example");
+            queue.Approve(request.Id, allow);
+            var partialStore = new PartialDownloadStore(partialRoot);
+            var state = await partialStore.CreateAsync(request.Id, "media.example", "archive.bin", 6,
+                new ResumeValidator("ETag", "\"revision-1\""));
+            await partialStore.AppendValidatedAsync(state, new ValidatedContentRange(0, 2, 6),
+                new MemoryStream(Encoding.UTF8.GetBytes("abc")), 100);
+
+            var transport = new FakeTransport(Response(HttpStatusCode.PartialContent, request.Source, "def",
+                ("Content-Range", "bytes 3-5/6"), ("ETag", "\"revision-2\"")));
+            var engine = new DownloadEngine(queue, allow, transport,
+                NetworkRoutePolicy.TorStrict(TorProviderMode.External),
+                new SafeDownloadWriter(root), 100);
+
+            await Assert.ThrowsAsync<InvalidDataException>(() => engine.ResumeAsync(request.Id, partialStore));
+
+            Assert.Equal("abc", Encoding.UTF8.GetString(await File.ReadAllBytesAsync(partialStore.GetPartialPath(request.Id))));
+            Assert.Equal(DownloadStatus.Failed, queue.Get(request.Id).Status);
+        }
+        finally
+        {
+            if (Directory.Exists(root)) Directory.Delete(root, true);
+            if (Directory.Exists(partialRoot)) Directory.Delete(partialRoot, true);
+        }
+    }
+
 }
