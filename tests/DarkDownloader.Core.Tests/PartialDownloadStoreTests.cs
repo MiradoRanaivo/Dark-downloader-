@@ -1,0 +1,92 @@
+using DarkDownloader.Core.Downloads;
+using DarkDownloader.Core.Networking;
+using Xunit;
+
+namespace DarkDownloader.Core.Tests;
+
+public sealed class PartialDownloadStoreTests
+{
+    [Fact]
+    public async Task PersistsOnlyMinimalMetadataAndAppendsValidatedBytes()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "darkdl-partial", Guid.NewGuid().ToString("N"));
+        var id = Guid.NewGuid();
+        try
+        {
+            var store = new PartialDownloadStore(root);
+            var state = await store.CreateAsync(id, "media.example", "archive.bin", 6,
+                new ResumeValidator("ETag", "\"revision-1\""));
+
+            var range = new ValidatedContentRange(0, 2, 6);
+            state = await store.AppendValidatedAsync(state, range,
+                new MemoryStream(new byte[] { 1, 2, 3 }), 100);
+
+            var loaded = await store.LoadAsync(id);
+            Assert.NotNull(loaded);
+            Assert.Equal(3, loaded.BytesReceived);
+            Assert.Equal("media.example", loaded.Host);
+            Assert.Equal(new byte[] { 1, 2, 3 }, await File.ReadAllBytesAsync(store.GetPartialPath(id)));
+
+            var metadata = await File.ReadAllTextAsync(store.GetMetadataPath(id));
+            Assert.DoesNotContain("https://", metadata, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("query-secret", metadata, StringComparison.Ordinal);
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [Fact]
+    public async Task RollsBackShortResponseWithoutCorruptingExistingPartial()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "darkdl-partial", Guid.NewGuid().ToString("N"));
+        var id = Guid.NewGuid();
+        try
+        {
+            var store = new PartialDownloadStore(root);
+            var state = await store.CreateAsync(id, "media.example", "archive.bin", 6,
+                new ResumeValidator("ETag", "\"revision-1\""));
+            state = await store.AppendValidatedAsync(state, new ValidatedContentRange(0, 2, 6),
+                new MemoryStream(new byte[] { 1, 2, 3 }), 100);
+
+            await Assert.ThrowsAsync<EndOfStreamException>(() => store.AppendValidatedAsync(
+                state, new ValidatedContentRange(3, 5, 6), new MemoryStream(new byte[] { 4, 5 }), 100));
+
+            Assert.Equal(3, new FileInfo(store.GetPartialPath(id)).Length);
+            Assert.Equal(3, (await store.LoadAsync(id))!.BytesReceived);
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [Fact]
+    public async Task RejectsPartialFileWhoseLengthDoesNotMatchMetadata()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "darkdl-partial", Guid.NewGuid().ToString("N"));
+        var id = Guid.NewGuid();
+        try
+        {
+            var store = new PartialDownloadStore(root);
+            await store.CreateAsync(id, "media.example", "archive.bin", 6,
+                new ResumeValidator("ETag", "\"revision-1\""));
+            await File.WriteAllBytesAsync(store.GetPartialPath(id), new byte[] { 9 });
+
+            await Assert.ThrowsAsync<InvalidDataException>(() => store.LoadAsync(id));
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [Fact]
+    public async Task DeleteRemovesPartialAndMetadata()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "darkdl-partial", Guid.NewGuid().ToString("N"));
+        var id = Guid.NewGuid();
+        try
+        {
+            var store = new PartialDownloadStore(root);
+            await store.CreateAsync(id, "media.example", "archive.bin", 6,
+                new ResumeValidator("ETag", "\"revision-1\""));
+            store.Delete(id);
+            Assert.False(File.Exists(store.GetPartialPath(id)));
+            Assert.False(File.Exists(store.GetMetadataPath(id)));
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+}
