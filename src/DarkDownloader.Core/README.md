@@ -43,3 +43,19 @@ they stream, and the queue itself is in-memory. The caller must create/manage a
 partial state through `PartialDownloadStore`; process-restart recovery of the
 request/approval is not implemented. Do not describe this as automatic pause /
 resume yet.
+
+## Direct HTTPS transport
+
+`DirectHttpsTransport` is an explicit Direct-mode-only transport. It disables
+system proxy use, cookies, automatic redirects and automatic decompression. At
+connection time it resolves the destination, rejects the entire DNS answer set
+if any address fails the conservative `UrlPolicy.IsPublicAddress` check, and
+connects to an exact validated IP address. The HTTP request retains its original
+hostname for TLS SNI and normal certificate validation. Onion destinations and
+non-Direct route policies are refused.
+
+This is application-level DNS/IP validation, not an OS firewall or kill switch.
+The conservative address classifier is not a substitute for a complete,
+maintained special-purpose IP registry. IPv4/IPv6 leak behavior, DNS behavior
+on each supported OS, and TLS hostname validation still require integration
+testing before making security guarantees.
