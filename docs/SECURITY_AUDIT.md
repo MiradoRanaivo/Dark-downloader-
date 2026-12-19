@@ -43,7 +43,10 @@
 - The caller must provide the privacy route and transport. The engine does not substitute a direct transport if the selected Tor route fails.
 - Tests cover a successful approved transfer, refusal of an unapproved redirect target, and early rejection of an oversized Content-Length.
 - Added `ResumeValidator` and `PartialContentValidator` as a strict foundation for a future resume flow. It requires HTTP 206, one syntactically valid `Content-Range` with a known total, the exact requested starting offset, a matching strong ETag or Last-Modified value, and a matching Content-Length when present. Weak ETags, ambiguous headers, unknown totals, and mismatches are rejected.
-- **Remaining limits:** the engine still supports fresh GET downloads only. The validator is not yet connected to persistent `.part` files or the engine, and does not itself implement resume. Persistent history, content classification, response timeouts beyond the transport, and cancellation-specific queue status are also not implemented. A malformed Content-Length on fresh downloads is ignored as a hint, but the streaming byte limit remains authoritative.
+- Added `PartialDownloadStore` to create a request-ID-based `.part` file and compact JSON metadata containing only the normalized host, sanitized filename, byte counts, and selected validator. It excludes the full source URL, query string, credentials, cookies and unrelated response headers.
+- The store appends only a caller-supplied `ValidatedContentRange`, enforces a byte ceiling, verifies the on-disk length against metadata, and rolls back appended bytes if the response is short, oversized, or cancelled. Metadata is replaced via a temporary file and rename.
+- Tests cover metadata persistence, successful append, short-response rollback, metadata/file length mismatch, and deletion.
+- **Remaining limits:** the engine still supports fresh GET downloads only. The validator and store are not yet connected to the engine or a user-facing resume action. Persistent history, content classification, response timeouts beyond the transport, and cancellation-specific queue status are also not implemented. A malformed Content-Length on fresh downloads is ignored as a hint, but the streaming byte limit remains authoritative.
 
 ## Important risks still open
 
