@@ -113,24 +113,37 @@ public sealed class PartialDownloadStore
             throw new InvalidDataException("Partial file length does not match its metadata.");
 
         long copied = 0;
-        await using (var destination = new FileStream(partPath, FileMode.Append, FileAccess.Write,
-            FileShare.None, 64 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan))
+        try
         {
-            var buffer = new byte[64 * 1024];
-            while (true)
+            await using (var destination = new FileStream(partPath, FileMode.Append, FileAccess.Write,
+                FileShare.None, 64 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan))
             {
-                var read = await responseContent.ReadAsync(buffer.AsMemory(), cancellationToken).ConfigureAwait(false);
-                if (read == 0) break;
-                if (read > range.Length - copied)
-                    throw new InvalidDataException("Server sent more bytes than the validated Content-Range.");
-                await destination.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
-                copied += read;
+                var buffer = new byte[64 * 1024];
+                while (true)
+                {
+                    var read = await responseContent.ReadAsync(buffer.AsMemory(), cancellationToken).ConfigureAwait(false);
+                    if (read == 0) break;
+                    if (read > range.Length - copied)
+                        throw new InvalidDataException("Server sent more bytes than the validated Content-Range.");
+                    await destination.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
+                    copied += read;
+                }
+                await destination.FlushAsync(cancellationToken).ConfigureAwait(false);
             }
-            await destination.FlushAsync(cancellationToken).ConfigureAwait(false);
-        }
 
-        if (copied != range.Length)
-            throw new EndOfStreamException("Server sent fewer bytes than the validated Content-Range.");
+            if (copied != range.Length)
+                throw new EndOfStreamException("Server sent fewer bytes than the validated Content-Range.");
+        }
+        catch
+        {
+            // Roll back any bytes from an interrupted or malformed response so
+            // the on-disk length remains equal to the last committed metadata.
+            await using var rollback = new FileStream(partPath, FileMode.Open, FileAccess.Write,
+                FileShare.None, 1, FileOptions.Asynchronous);
+            rollback.SetLength(state.BytesReceived);
+            await rollback.FlushAsync(CancellationToken.None).ConfigureAwait(false);
+            throw;
+        }
 
         var updated = state with { BytesReceived = checked(state.BytesReceived + copied), UpdatedAt = DateTimeOffset.UtcNow };
         await SaveMetadataAsync(updated, cancellationToken).ConfigureAwait(false);
