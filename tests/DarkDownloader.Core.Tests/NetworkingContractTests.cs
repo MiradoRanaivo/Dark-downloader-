@@ -151,4 +151,25 @@ public sealed class NetworkingContractTests
             new TorSocks5Connector().ConnectAsync("example.com", 9050,
                 new IPEndPoint(IPAddress.Loopback, 9050)));
     }
+
+    [Fact]
+    public async Task TorConnectorFailsClosedWhenProxyRequiresUnsupportedAuthentication()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var endpoint = (IPEndPoint)listener.LocalEndpoint;
+
+        var proxyTask = Task.Run(async () =>
+        {
+            using var accepted = await listener.AcceptTcpClientAsync();
+            var stream = accepted.GetStream();
+            var greeting = new byte[3];
+            await stream.ReadExactlyAsync(greeting);
+            await stream.WriteAsync(new byte[] { 5, 2 });
+        });
+
+        await Assert.ThrowsAsync<IOException>(() =>
+            new TorSocks5Connector().ConnectAsync("example.com", 443, endpoint));
+        await proxyTask.WaitAsync(TimeSpan.FromSeconds(5));
+    }
 }
