@@ -176,23 +176,28 @@ public sealed class SafeDownloadWriter
     {
         for (var attempt = 0; attempt < 10_000; attempt++)
         {
-            var candidate = ReserveFinalPath(safeName);
+            var candidate = TryReserveFinalPath(safeName);
+            if (candidate is null) continue;
+
             try
             {
-                File.Move(temporaryPath, candidate.Path, overwrite: false);
-                return candidate;
+                // The destination was atomically created by this writer as a
+                // reservation. Replacing only that reservation avoids the
+                // check-then-move race between concurrent publishers.
+                File.Move(temporaryPath, candidate.Value.Path, overwrite: true);
+                return candidate.Value;
             }
-            catch (IOException) when (File.Exists(candidate.Path) || Directory.Exists(candidate.Path))
+            catch
             {
-                // Another writer claimed this name after it was checked.
-                // Re-reserve a suffixed name and retry without overwriting.
+                TryDelete(candidate.Value.Path);
+                throw;
             }
         }
 
         throw new IOException("Could not publish the download under a unique filename.");
     }
 
-    private (string Name, string Path) ReserveFinalPath(string safeName)
+    private (string Name, string Path)? TryReserveFinalPath(string safeName)
     {
         var stem = Path.GetFileNameWithoutExtension(safeName);
         var extension = Path.GetExtension(safeName);
@@ -207,11 +212,21 @@ public sealed class SafeDownloadWriter
                     ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
                 throw new IOException("Resolved destination escaped the selected directory.");
 
-            if (!File.Exists(fullPath) && !Directory.Exists(fullPath))
+            try
+            {
+                using (new FileStream(fullPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                {
+                    SetPrivateFilePermissions(fullPath);
+                }
                 return (candidate, fullPath);
+            }
+            catch (IOException) when (File.Exists(fullPath) || Directory.Exists(fullPath))
+            {
+                // Another publisher already reserved this candidate.
+            }
         }
 
-        throw new IOException("Could not reserve a unique destination filename.");
+        return null;
     }
 
     private static void SetPrivateFilePermissions(string path)
