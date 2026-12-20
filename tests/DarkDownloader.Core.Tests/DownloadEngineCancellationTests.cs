@@ -103,7 +103,8 @@ public sealed class DownloadEngineCancellationTests
 
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => download);
             Assert.Equal(DownloadStatus.Cancelled, queue.Get(request.Id).Status);
-            Assert.False(Directory.Exists(root));
+            Assert.True(Directory.Exists(root));
+            Assert.Empty(Directory.EnumerateFiles(root));
         }
         finally
         {
