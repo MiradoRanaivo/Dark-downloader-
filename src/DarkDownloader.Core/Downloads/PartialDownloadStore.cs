@@ -226,7 +226,7 @@ public sealed class PartialDownloadStore
     private async Task<FileStream> AcquireRequestLockAsync(Guid requestId, CancellationToken cancellationToken)
     {
         var path = GetLockPath(requestId);
-        while (true)
+        for (var attempt = 0; ; attempt++)
         {
             cancellationToken.ThrowIfCancellationRequested();
             try
@@ -236,7 +236,7 @@ public sealed class PartialDownloadStore
                 SetPrivateFilePermissions(path);
                 return stream;
             }
-            catch (IOException)
+            catch (IOException) when (attempt < 100)
             {
                 await Task.Delay(TimeSpan.FromMilliseconds(50), cancellationToken).ConfigureAwait(false);
             }
@@ -246,7 +246,7 @@ public sealed class PartialDownloadStore
     private FileStream AcquireRequestLock(Guid requestId)
     {
         var path = GetLockPath(requestId);
-        while (true)
+        for (var attempt = 0; ; attempt++)
         {
             try
             {
@@ -255,7 +255,7 @@ public sealed class PartialDownloadStore
                 SetPrivateFilePermissions(path);
                 return stream;
             }
-            catch (IOException)
+            catch (IOException) when (attempt < 100)
             {
                 Thread.Sleep(50);
             }
