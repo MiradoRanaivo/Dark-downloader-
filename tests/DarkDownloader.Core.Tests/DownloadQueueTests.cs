@@ -38,6 +38,21 @@ public sealed class DownloadQueueTests
     }
 
     [Fact]
+    public void CancelsOnlyActiveTransfers()
+    {
+        var queue = new DownloadQueue();
+        var request = queue.Submit("https://media.example/video");
+        Assert.Throws<InvalidOperationException>(() => queue.Cancel(request.Id));
+
+        request = queue.Approve(request.Id, new AllowList("media.example"));
+        request = queue.BeginDownload(request.Id, new AllowList("media.example"));
+        request = queue.Cancel(request.Id);
+
+        Assert.Equal(DownloadStatus.Cancelled, request.Status);
+        Assert.Throws<InvalidOperationException>(() => queue.Complete(request.Id, "late.bin"));
+    }
+
+    [Fact]
     public void ListProjectionDoesNotExposeFullSourceUri()
     {
         var queue = new DownloadQueue();
