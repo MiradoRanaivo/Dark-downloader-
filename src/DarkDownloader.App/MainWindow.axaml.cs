@@ -119,7 +119,8 @@ public partial class MainWindow : Window
     {
         if (QueueList.SelectedItem is not QueueRow selected || _activeRequestId.HasValue) return;
 
-        _activeDownload = new CancellationTokenSource();
+        var downloadCancellation = new CancellationTokenSource();
+        _activeDownload = downloadCancellation;
         _activeRequestId = selected.Id;
         DownloadProgressBar.Value = 0;
         DownloadProgressBar.IsIndeterminate = true;
@@ -146,7 +147,7 @@ public partial class MainWindow : Window
 
         try
         {
-            var stored = await _runtime.Engine.DownloadAsync(selected.Id, _activeDownload.Token, progress);
+            var stored = await _runtime.Engine.DownloadAsync(selected.Id, downloadCancellation.Token, progress);
             ReplaceRow(_queue.Get(selected.Id));
             DownloadProgressBar.IsIndeterminate = false;
             DownloadProgressBar.Value = 100;
@@ -167,9 +168,10 @@ public partial class MainWindow : Window
         }
         finally
         {
-            _activeDownload.Dispose();
-            _activeDownload = null;
+            if (ReferenceEquals(_activeDownload, downloadCancellation))
+                _activeDownload = null;
             _activeRequestId = null;
+            downloadCancellation.Dispose();
             UpdateSelectionButtons();
         }
     }
