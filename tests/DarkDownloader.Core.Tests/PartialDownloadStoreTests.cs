@@ -164,9 +164,9 @@ public sealed class PartialDownloadStoreTests
             var store = new PartialDownloadStore(root);
             await store.CreateAsync(id, "media.example", "archive.bin", 6,
                 new ResumeValidator("ETag", "\"revision-1\""));
-            var invalidMetadata = $"""
-                {"requestId":"{{id}}","host":"media.example","fileName":"archive.bin","bytesReceived":0,"totalBytes":6,"validator":null,"updatedAt":"2026-12-20T00:00:00+00:00"}
-                """;
+            var invalidMetadata = """
+                {"requestId":"REQUEST_ID","host":"media.example","fileName":"archive.bin","bytesReceived":0,"totalBytes":6,"validator":null,"updatedAt":"2026-12-20T00:00:00+00:00"}
+                """.Replace("REQUEST_ID", id.ToString());
             await File.WriteAllTextAsync(store.GetMetadataPath(id), invalidMetadata);
 
             await Assert.ThrowsAsync<InvalidDataException>(() => store.LoadAsync(id));
