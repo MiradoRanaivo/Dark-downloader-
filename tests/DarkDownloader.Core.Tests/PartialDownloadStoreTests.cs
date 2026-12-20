@@ -145,7 +145,7 @@ public sealed class PartialDownloadStoreTests
         {
             var store = new PartialDownloadStore(root);
             var state = await store.CreateAsync(id, "media.example", "archive.bin", 6,
-                new ResumeValidator("ETag", "\\"revision-1\\""));
+                new ResumeValidator("ETag", "\"revision-1\""));
 
             await Assert.ThrowsAsync<IOException>(() => store.AppendStreamedAsync(
                 state, new FailsAfterFirstReadStream(new byte[] { 1, 2, 3 }), 100));
