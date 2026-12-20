@@ -1,0 +1,121 @@
+# Étape 0 — Cadrage confidentialité et modèle de menace
+
+**Statut : BROUILLON — décisions utilisateur en attente**  
+**Branche :** `feature/cross-platform-core`  
+**Périmètre :** v1 Windows et Linux, téléchargements HTTP(S), Tor externe en mode strict. Tor géré et kill switch système hors v1.
+
+> Ce document décrit l'état observé dans le code au moment du cadrage et propose des décisions. Les propositions ne deviennent des exigences validées qu'après approbation explicite. Aucune implémentation de reprise persistante ne doit commencer avant cette approbation.
+
+## 1. Objectifs de sécurité
+
+Dark Downloader doit :
+- limiter les informations de téléchargement conservées localement ;
+- ne jamais écrire l'URL complète, ses paramètres, fragments ou identifiants dans les journaux ;
+- ne jamais persister les cookies ou les en-têtes d'autorisation par défaut ;
+- empêcher les redirections de contourner l'approbation de source ou le mode réseau choisi ;
+- échouer fermé en mode Tor Strict, sans repli direct ;
+- ne jamais exécuter ni extraire automatiquement un fichier téléchargé ;
+- ne jamais présenter un fichier partiel comme un fichier final complet.
+
+## 2. Modèle de menace
+
+### 2.1 Actifs à protéger
+- URL complète, notamment chemins, paramètres, fragments et jetons temporaires.
+- Fichiers téléchargés et fichiers partiels.
+- Métadonnées de reprise (hôte, taille, nom, validateur HTTP).
+- Approbations de domaines et paramètres de confidentialité.
+- Cookies, identifiants, en-têtes d'autorisation et secrets de contrôle Tor.
+- Journaux, historique et informations révélant les habitudes de téléchargement.
+
+### 2.2 Adversaires et risques couverts
+1. **Observateur réseau local ou intermédiaire :** peut observer les connexions et tenter d'inférer les destinations. HTTPS protège le contenu en transit ; Tor externe est destiné à masquer la destination au réseau local, sous réserve de la configuration et de l'absence de fuite.
+2. **Serveur distant malveillant :** peut envoyer des en-têtes trompeurs, un contenu trop volumineux, une réponse de reprise incohérente ou un nom de fichier hostile.
+3. **Redirection malveillante :** peut tenter de diriger l'application vers localhost, un réseau privé, un autre domaine non approuvé ou un transport moins sûr.
+4. **Autre compte local non privilégié :** peut tenter de lire les métadonnées et fichiers si les permissions du système sont trop ouvertes.
+5. **Processus malveillant exécuté sous le même compte utilisateur :** peut potentiellement lire les fichiers accessibles au compte, injecter dans le processus ou observer sa mémoire. Les permissions de fichiers seules ne constituent pas une protection contre cet adversaire.
+
+### 2.3 Hors périmètre / limites explicites
+- Système d'exploitation compromis, administrateur/root malveillant, firmware compromis ou accès physique avec contrôle du système.
+- Protection absolue contre un logiciel malveillant exécuté sous le même compte utilisateur.
+- Anonymat garanti par Tor : Tor ne protège pas contre l'identification par le compte connecté, le contenu, les métadonnées applicatives ou les erreurs de l'utilisateur.
+- Effacement physique garanti des données sur SSD, supports avec journalisation, snapshots ou sauvegardes.
+- Kill switch pare-feu dans la v1.
+
+### 2.4 Principes de réduction du risque
+- Données minimales, durée de conservation minimale.
+- Pas de stockage de l'URL complète par défaut.
+- Métadonnées atomiques et vérification de cohérence avant reprise.
+- Un seul écrivain par téléchargement partiel.
+- Refus des liens symboliques/fichiers spéciaux et vérification des chemins avant toute opération.
+- Redirection désactivée au niveau du transport ; chaque cible est réinspectée et réapprouvée.
+- Mode Tor Strict sans aucun repli direct.
+- Nettoyage des fichiers temporaires et partiels orphelins.
+
+## 3. Inventaire du stockage — état actuel observé
+
+| Donnée | Emplacement / mécanisme actuel | Contenu observé | État |
+|---|---|---|---|
+| URL soumise et URL de redirection | Mémoire du processus / file Core | URI complète nécessaire à la requête | En mémoire ; pas de persistance observée |
+| Approbation des domaines | Mémoire du processus, `ApprovedHostRegistry` | Hôtes approuvés exactement | Perdue à la fermeture |
+| Fichier final | Dossier Documents de l'utilisateur, `Dark Downloader` | Octets téléchargés | Écrit par le writer sécurisé après réception complète |
+| Fichier temporaire de téléchargement | Même dossier de destination | Octets en cours de réception | Supprimé en cas d'échec/annulation selon le writer |
+| Partiel de reprise | Répertoire fourni au `PartialDownloadStore` | Fichier `.darkdl-{id}.part` | Primitive existante, pas encore reliée au téléchargement frais/UI |
+| Métadonnées de reprise | À côté du partiel | ID, hôte, nom nettoyé, octets reçus, taille totale, validateur, date | N'inclut pas l'URL complète ; reprise non intégrée au flux normal |
+| Journal d'audit historique | `AuditLog` accepte un chemin fourni par l'appelant | Horodatage, action, hôte, identifiant de requête | Le chemin et les permissions doivent être fixés par l'intégration |
+| Paramètres persistants | Aucun mécanisme observé dans l'UI actuelle | Aucun | Non implémentés |
+| Historique des téléchargements | Aucun stockage persistant observé | Aucun | Non implémenté |
+| Cookies / authentification | Aucun stockage persistant observé | Aucun | Non persistés par défaut |
+| Journaux applicatifs | À confirmer au fil de l'intégration | Ne doivent contenir ni URL complète, ni secrets, ni en-têtes sensibles | Contrôle à ajouter aux tests |
+
+## 4. Emplacements et permissions cibles proposés
+
+Ces chemins sont des propositions pour les futures données d'état ; ils ne sont pas tous actuellement créés par l'application.
+
+| Système | Données privées d'application proposées | Permissions attendues |
+|---|---|---|
+| Windows | `%LOCALAPPDATA%\DarkDownloader\State` | ACL limitée à l'utilisateur courant ; pas d'accès général |
+| Linux | `$XDG_STATE_HOME/dark-downloader`, sinon `~/.local/state/dark-downloader` | Répertoire `0700`, fichiers `0600` |
+| Windows / Linux | Dossier de destination choisi par l'utilisateur | Ne pas supposer qu'il est privé ; vérifier les droits et les chemins avant écriture |
+
+Les partiels et métadonnées ne doivent pas être placés dans le dossier des fichiers finaux par défaut. Les fichiers temporaires doivent être créés dans un répertoire privé ou dans le même volume que leur destination si un renommage atomique final l'exige. Les limites de sécurité du système de fichiers devront être testées sur les deux OS.
+
+## 5. Six décisions proposées — approbation requise
+
+### Décision 1 — Reprise après redémarrage
+**Proposition :** reprise limitée à la session en cours pour la v1. L'URL complète reste uniquement en mémoire. Les partiels peuvent être conservés pendant la session ; au prochain démarrage, les partiels orphelins sont supprimés.  
+**Conséquence :** pas de reprise automatique après fermeture ou crash. Cela évite de devoir persister l'URL complète ou un secret de reprise.
+
+### Décision 2 — Sort des fichiers partiels
+**Proposition :**
+- pause et erreur réseau temporaire : conserver le partiel validé pendant la session ;
+- annulation explicite par l'utilisateur : supprimer immédiatement partiel et métadonnées ;
+- ETag/Last-Modified changé ou incohérence : ne jamais réutiliser les octets ; supprimer le partiel et recommencer depuis zéro après nouvelle validation de la source ;
+- fermeture normale : supprimer les partiels restants ;
+- crash : supprimer les partiels orphelins au prochain démarrage.
+
+### Décision 3 — HTTP pour les adresses `.onion`
+**Proposition :** autoriser `http://` uniquement pour les destinations `.onion` en mode Tor Strict ; les destinations publiques restent HTTPS-only. Bloquer les redirections entre une adresse `.onion` et un domaine public dans les deux sens, afin d'éviter un changement de route ou une fuite de contexte. TLS reste utilisé lorsqu'un service onion le propose en HTTPS.
+
+### Décision 4 — Nouvelles tentatives automatiques
+**Proposition :** maximum 3 tentatives après l'échec initial, uniquement pour les erreurs transitoires (coupure, timeout, 5xx sélectionnés). Délais : 1 s, 2 s, 4 s. Pas de retry pour refus de sécurité, source non approuvée, réponse incohérente, certificat TLS invalide, fichier distant modifié ou annulation utilisateur. Chaque tentative réapplique les règles réseau et d'approbation.
+
+### Décision 5 — Historique
+**Proposition :** désactivé par défaut. Si l'utilisateur l'active, ne conserver que nom final, hôte, date, taille et SHA-256. Jamais d'URL complète, paramètres, fragments, cookies ou en-têtes d'authentification. Suppression manuelle disponible.
+
+### Décision 6 — Périmètre v1
+**Proposition :**
+- inclus : Windows, Linux, Direct HTTPS, Tor externe SOCKS5 en mode strict, fichiers de tout type comme données inertes, reprise dans la session, paramètres locaux minimaux ;
+- reporté : Tor géré, kill switch pare-feu, macOS, reprise après redémarrage, historique activé par défaut.
+
+## 6. Conditions d'approbation
+
+- [ ] Modèle de menace accepté.
+- [ ] Inventaire des données et emplacements accepté.
+- [ ] Décision 1 approuvée ou modifiée.
+- [ ] Décision 2 approuvée ou modifiée.
+- [ ] Décision 3 approuvée ou modifiée.
+- [ ] Décision 4 approuvée ou modifiée.
+- [ ] Décision 5 approuvée ou modifiée.
+- [ ] Décision 6 approuvée ou modifiée.
+
+**Aucune étape de reprise automatique ne doit commencer tant que ces éléments ne sont pas approuvés.**
