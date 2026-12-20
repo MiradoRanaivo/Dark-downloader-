@@ -1,6 +1,6 @@
 # Étape 0 — Cadrage confidentialité et modèle de menace
 
-**Statut : BROUILLON — décisions 1 à 6 approuvées ; validation finale du cadrage général en attente**  
+**Statut : BROUILLON — décisions 1 à 6 approuvées ; audit statique effectué ; validation finale du cadrage général en attente**  
 **Branche :** `feature/cross-platform-core`  
 **Périmètre :** v1 Windows et Linux, téléchargements HTTP(S), Tor externe en mode strict. Tor géré et kill switch système hors v1.
 
@@ -121,10 +121,14 @@ Les partiels et métadonnées ne doivent pas être placés dans le dossier des f
 
 **Exigences de sécurité pour l'extension :** communication locale authentifiée entre l'extension et l'application, autorisation explicite de l'utilisateur avant transmission, aucune conservation inutile des URL ou identifiants, et vérification par l'application de la destination, du protocole et du mode réseau avant le téléchargement.
 
-## 6. Conditions d'approbation
+## 6. Résultat de l'audit statique
 
-- [ ] Modèle de menace accepté.
-- [ ] Inventaire des données et emplacements accepté.
+Le rapport détaillé est disponible dans `docs/STEP0_TECHNICAL_AUDIT.md`. L'audit confirme que plusieurs éléments du périmètre v1 sont approuvés mais pas encore implémentés : intégration Tor dans l'UI, extension Firefox/Chrome, reprise de bout en bout et durcissement du stockage privé. Les permissions ACL/0700/0600, le nettoyage des partiels orphelins, les protections contre les liens symboliques et l'encadrement de `AuditLog` restent des exigences à implémenter et à tester ; elles ne doivent pas être considérées comme déjà garanties.
+
+## 7. Conditions d'approbation
+
+- [ ] Modèle de menace accepté après lecture du rapport d'audit statique.
+- [ ] Inventaire des données et emplacements accepté, en tenant compte des écarts d'implémentation documentés.
 - [x] Décision 1 : reprise limitée à la session en cours (approuvée).
 - [x] Décision 2 : conserver les partiels fiables pendant la session, supprimer à l'annulation explicite ou à la fermeture (approuvée).
 - [x] Décision 3 : HTTP uniquement vers `.onion` en Tor Strict, public HTTPS-only, redirections mixtes bloquées (approuvée).
