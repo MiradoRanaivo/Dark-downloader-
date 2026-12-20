@@ -118,10 +118,24 @@ public sealed class DownloadEngine
             var state = await partialStore.LoadAsync(requestId, cancellationToken).ConfigureAwait(false)
                 ?? throw new InvalidOperationException("No resumable partial download exists for this request.");
             if (!string.Equals(state.Host, request.Host, StringComparison.Ordinal) ||
-                state.BytesReceived <= 0 || state.BytesReceived >= state.TotalBytes)
+                state.BytesReceived <= 0 || state.BytesReceived > state.TotalBytes)
                 throw new InvalidDataException("Partial state does not match this request or is not resumable.");
             if (state.TotalBytes > _maximumBytes)
                 throw new InvalidDataException("The partial download exceeds the configured size limit.");
+
+            // A previous attempt may have received and committed every byte but
+            // failed or was cancelled while publishing the final destination file.
+            // In that case, retry publication locally without issuing another request.
+            if (state.BytesReceived == state.TotalBytes)
+            {
+                _queue.MarkDownloading(requestId);
+                var completed = await _writer.PublishPartialAsync(
+                    partialStore.GetPartialPath(requestId), state.FileName,
+                    state.TotalBytes, _maximumBytes, cancellationToken).ConfigureAwait(false);
+                partialStore.Delete(requestId);
+                _queue.Complete(requestId, completed.FileName);
+                return completed;
+            }
 
             var current = UrlPolicy.Inspect(request.Source.AbsoluteUri);
             var redirects = 0;
