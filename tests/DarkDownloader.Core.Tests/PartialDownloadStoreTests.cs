@@ -174,6 +174,25 @@ public sealed class PartialDownloadStoreTests
         finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
     }
 
+    [Fact]
+    public async Task LockWaitHonorsCancellationWhenAnotherOperationHoldsTheLock()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "darkdl-partial", Guid.NewGuid().ToString("N"));
+        var id = Guid.NewGuid();
+        try
+        {
+            var store = new PartialDownloadStore(root);
+            var lockPath = Path.Combine(root, $".darkdl-{id:N}.lock");
+            await using var heldLock = new FileStream(lockPath, FileMode.OpenOrCreate,
+                FileAccess.ReadWrite, FileShare.None);
+            using var cancellation = new CancellationTokenSource(TimeSpan.FromMilliseconds(150));
+
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                store.LoadAsync(id, cancellation.Token));
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
     private static async Task<Exception?> CaptureAppendAsync(
         PartialDownloadStore store,
         PartialDownloadState state,
