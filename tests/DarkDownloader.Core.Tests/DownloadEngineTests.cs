@@ -62,7 +62,7 @@ public sealed class DownloadEngineTests
                 new Dictionary<string, IReadOnlyList<string>>(StringComparer.OrdinalIgnoreCase)
                 {
                     ["Content-Length"] = new[] { "6" },
-                    ["ETag"] = new[] { "\\"revision-1\\"" },
+                    ["ETag"] = new[] { "\"revision-1\"" },
                     ["Content-Disposition"] = new[] { "attachment; filename=archive.bin" }
                 };
             return Task.FromResult(new OutboundResponse(HttpStatusCode.OK, uri, headers,
@@ -174,7 +174,7 @@ public sealed class DownloadEngineTests
             var resumeTransport = new FakeTransport(Response(HttpStatusCode.PartialContent, request.Source, "def",
                 ("Content-Range", "bytes 3-5/6"),
                 ("Content-Length", "3"),
-                ("ETag", "\\"revision-1\\"")));
+                ("ETag", "\"revision-1\"")));
             var resumeEngine = new DownloadEngine(queue, allow, resumeTransport,
                 NetworkRoutePolicy.Direct(), new SafeDownloadWriter(root), 100, partialStore: partialStore);
 
@@ -204,7 +204,7 @@ public sealed class DownloadEngineTests
             queue.Approve(request.Id, allow);
 
             var partialStore = new PartialDownloadStore(partialRoot);
-            var validator = new ResumeValidator("ETag", "\"revision-1\"");
+                new ResumeValidator("ETag", "\"revision-1\""));
             var state = await partialStore.CreateAsync(
                 request.Id, "media.example", "archive.bin", 6, validator);
             state = await partialStore.AppendValidatedAsync(
