@@ -174,6 +174,74 @@ public sealed class PartialDownloadStore
         }
     }
 
+    /// <summary>
+    /// Streams a fresh HTTP representation into private partial storage and
+    /// commits progress after each bounded chunk. Bytes committed before a
+    /// transport failure or cancellation remain available for an in-session
+    /// resume; an uncommitted chunk is rolled back.
+    /// </summary>
+    public async Task<PartialDownloadState> AppendStreamedAsync(
+        PartialDownloadState state,
+        Stream responseContent,
+        long maximumBytes,
+        CancellationToken cancellationToken = default,
+        IProgress<DownloadProgress>? progress = null)
+    {
+        ArgumentNullException.ThrowIfNull(state);
+        ArgumentNullException.ThrowIfNull(responseContent);
+        if (!responseContent.CanRead)
+            throw new ArgumentException("Response stream must be readable.", nameof(responseContent));
+        if (maximumBytes <= 0) throw new ArgumentOutOfRangeException(nameof(maximumBytes));
+        if (state.BytesReceived < 0 || state.TotalBytes <= state.BytesReceived ||
+            state.TotalBytes > maximumBytes)
+            throw new InvalidDataException("Partial download bounds are invalid.");
+
+        await using var requestLock = await AcquireRequestLockAsync(state.RequestId, cancellationToken).ConfigureAwait(false);
+        var diskState = await LoadCoreAsync(state.RequestId, cancellationToken).ConfigureAwait(false)
+            ?? throw new InvalidDataException("Partial download state no longer exists.");
+        if (diskState != state)
+            throw new InvalidDataException("Partial download state is stale; reload it before appending.");
+
+        var partPath = GetPartialPath(state.RequestId);
+        EnsureNotSymbolicLink(partPath);
+        if (!File.Exists(partPath) || new FileInfo(partPath).Length != state.BytesReceived)
+            throw new InvalidDataException("Partial file length does not match its metadata.");
+
+        var current = state;
+        var buffer = new byte[64 * 1024];
+        await using var destination = new FileStream(partPath, FileMode.Append, FileAccess.Write,
+            FileShare.None, buffer.Length, FileOptions.Asynchronous | FileOptions.SequentialScan);
+
+        while (true)
+        {
+            var read = await responseContent.ReadAsync(buffer.AsMemory(), cancellationToken).ConfigureAwait(false);
+            if (read == 0) return current;
+            if (read > current.TotalBytes - current.BytesReceived)
+                throw new InvalidDataException("Server sent more bytes than the declared representation length.");
+
+            var previousBytes = current.BytesReceived;
+            try
+            {
+                await destination.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
+                await destination.FlushAsync(CancellationToken.None).ConfigureAwait(false);
+                var updated = current with
+                {
+                    BytesReceived = checked(previousBytes + read),
+                    UpdatedAt = DateTimeOffset.UtcNow
+                };
+                await SaveMetadataAsync(updated, CancellationToken.None).ConfigureAwait(false);
+                current = updated;
+                progress?.Report(new DownloadProgress(current.BytesReceived, current.TotalBytes));
+            }
+            catch
+            {
+                await destination.SetLength(previousBytes).ConfigureAwait(false);
+                await destination.FlushAsync(CancellationToken.None).ConfigureAwait(false);
+                throw;
+            }
+        }
+    }
+
     public async Task<PartialDownloadState?> LoadAsync(Guid requestId, CancellationToken cancellationToken = default)
     {
         await using var requestLock = await AcquireRequestLockAsync(requestId, cancellationToken).ConfigureAwait(false);
