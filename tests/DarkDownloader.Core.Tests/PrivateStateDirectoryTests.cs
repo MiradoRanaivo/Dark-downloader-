@@ -1,4 +1,6 @@
 using System.Security;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using DarkDownloader.Core.Storage;
 using Xunit;
 
@@ -85,6 +87,39 @@ public sealed class PrivateStateDirectoryTests
             if (Directory.Exists(link)) Directory.Delete(link);
             if (Directory.Exists(target)) Directory.Delete(target);
             if (Directory.Exists(parent)) Directory.Delete(parent);
+        }
+    }
+
+    [Fact]
+    public void EnsureCreatedProtectsWindowsDirectoryAcl()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+
+        var root = Path.Combine(Path.GetTempPath(), "darkdl-state", Guid.NewGuid().ToString("N"));
+        try
+        {
+            PrivateStateDirectory.EnsureCreated(root);
+            using var identity = WindowsIdentity.GetCurrent();
+            var userSid = identity.User;
+            Assert.NotNull(userSid);
+
+            var security = new DirectoryInfo(root).GetAccessControl();
+            Assert.True(security.AreAccessRulesProtected);
+            var rules = security.GetAccessRules(true, true, typeof(SecurityIdentifier))
+                .Cast<FileSystemAccessRule>()
+                .Where(rule => rule.AccessControlType == AccessControlType.Allow)
+                .ToArray();
+
+            Assert.Contains(rules, rule =>
+                rule.IdentityReference == userSid &&
+                (rule.FileSystemRights & FileSystemRights.FullControl) == FileSystemRights.FullControl);
+            Assert.All(rules, rule =>
+                Assert.True(rule.IdentityReference == userSid ||
+                    rule.IdentityReference == new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null)));
+        }
+        finally
+        {
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
         }
     }
 
