@@ -29,6 +29,30 @@ public sealed class SafeDownloadWriterTests
     }
 
     [Fact]
+    public async Task ReportsActualBytesWrittenAndPercentage()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "darkdl-tests", Guid.NewGuid().ToString("N"));
+        try
+        {
+            var reports = new List<DownloadProgress>();
+            var progress = new InlineProgress<DownloadProgress>(reports.Add);
+            await using var input = new MemoryStream(new byte[128 * 1024]);
+
+            var result = await new SafeDownloadWriter(root).WriteAsync(
+                input, "progress.bin", 256 * 1024, progress: progress, totalBytes: 128 * 1024);
+
+            Assert.Equal(128 * 1024, result.BytesWritten);
+            Assert.NotEmpty(reports);
+            Assert.Equal(128 * 1024, reports[^1].BytesReceived);
+            Assert.Equal(100d, reports[^1].Percentage);
+        }
+        finally
+        {
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task NeverOverwritesExistingFile()
     {
         var root = Path.Combine(Path.GetTempPath(), "darkdl-tests", Guid.NewGuid().ToString("N"));
@@ -73,5 +97,10 @@ public sealed class SafeDownloadWriterTests
     public void SanitizesUntrustedNames(string input, string expected)
     {
         Assert.Equal(expected, SafeDownloadWriter.SanitizeFileName(input));
+    }
+
+    private sealed class InlineProgress<T>(Action<T> report) : IProgress<T>
+    {
+        public void Report(T value) => report(value);
     }
 }
