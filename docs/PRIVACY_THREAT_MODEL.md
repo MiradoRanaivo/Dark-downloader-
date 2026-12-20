@@ -1,6 +1,6 @@
 # Étape 0 — Cadrage confidentialité et modèle de menace
 
-**Statut : BROUILLON — décisions utilisateur en attente**  
+**Statut : BROUILLON — décision 1 approuvée ; décisions 2 à 6 et cadrage général en attente**  
 **Branche :** `feature/cross-platform-core`  
 **Périmètre :** v1 Windows et Linux, téléchargements HTTP(S), Tor externe en mode strict. Tor géré et kill switch système hors v1.
 
@@ -82,7 +82,8 @@ Les partiels et métadonnées ne doivent pas être placés dans le dossier des f
 ## 5. Six décisions proposées — approbation requise
 
 ### Décision 1 — Reprise après redémarrage
-**Proposition :** reprise limitée à la session en cours pour la v1. L'URL complète reste uniquement en mémoire. Les partiels peuvent être conservés pendant la session ; au prochain démarrage, les partiels orphelins sont supprimés.  
+<approved>**APPROUVÉE PAR L'UTILISATEUR** — reprise limitée à la session en cours.</approved>
+**Décision :** l'URL complète reste uniquement en mémoire. Les partiels peuvent être conservés pendant la session ; au prochain démarrage, les partiels orphelins sont supprimés.  
 **Conséquence :** pas de reprise automatique après fermeture ou crash. Cela évite de devoir persister l'URL complète ou un secret de reprise.
 
 ### Décision 2 — Sort des fichiers partiels
@@ -111,7 +112,7 @@ Les partiels et métadonnées ne doivent pas être placés dans le dossier des f
 
 - [ ] Modèle de menace accepté.
 - [ ] Inventaire des données et emplacements accepté.
-- [ ] Décision 1 approuvée ou modifiée.
+- [x] Décision 1 : reprise limitée à la session en cours (approuvée).
 - [ ] Décision 2 approuvée ou modifiée.
 - [ ] Décision 3 approuvée ou modifiée.
 - [ ] Décision 4 approuvée ou modifiée.
