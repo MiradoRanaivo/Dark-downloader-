@@ -6,7 +6,7 @@
   <Grid RowDefinitions="Auto,Auto,*,Auto" Margin="28" RowSpacing="18">
     <Grid ColumnDefinitions="*,Auto">
       <StackPanel Spacing="4">
-        <TextBlock Text="DARK DOWNLOADER" FontSize="12" CharacterSpacing="3" Opacity=".65"/>
+        <TextBlock Text="DARK DOWNLOADER" FontSize="12" Opacity=".65"/>
         <TextBlock Text="Downloads" FontSize="30" FontWeight="SemiBold"/>
       </StackPanel>
       <Border Grid.Column="1" Background="#202B36" CornerRadius="18" Padding="14,8" VerticalAlignment="Center">
@@ -15,7 +15,7 @@
     </Grid>
     <Border Grid.Row="1" Background="#18212B" CornerRadius="14" Padding="16">
       <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
-        <TextBox x:Name="UrlBox" Watermark="Paste a direct download URL (HTTPS or approved onion address)" MinHeight="42" VerticalContentAlignment="Center"/>
+        <TextBox x:Name="UrlBox" Watermark="Paste a direct HTTPS download URL" MinHeight="42" VerticalContentAlignment="Center"/>
         <Button Grid.Column="1" x:Name="AddButton" Content="Add to queue" MinWidth="130" Click="OnAddClicked"/>
       </Grid>
     </Border>
@@ -28,7 +28,8 @@
         <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="8" Margin="0,12,0,4">
           <Button x:Name="ApproveButton" Content="Approve selected host" IsEnabled="False" Click="OnApproveClicked"/>
           <Button x:Name="DenyButton" Content="Deny" IsEnabled="False" Click="OnDenyClicked"/>
-          <TextBlock Text="Approval is per request; it does not start a download." FontSize="11" Opacity=".55" VerticalAlignment="Center"/>
+          <Button x:Name="DownloadButton" Content="Download" IsEnabled="False" Click="OnDownloadClicked"/>
+          <TextBlock Text="Approval is explicit; download uses Direct HTTPS." FontSize="11" Opacity=".55" VerticalAlignment="Center"/>
         </StackPanel>
         <ListBox x:Name="QueueList" Grid.Row="2" Margin="0,10,0,0" Background="Transparent" BorderThickness="0"
                  SelectionChanged="OnSelectionChanged">
