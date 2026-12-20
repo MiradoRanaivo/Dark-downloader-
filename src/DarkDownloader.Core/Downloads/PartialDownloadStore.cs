@@ -193,11 +193,23 @@ public sealed class PartialDownloadStore
         var state = await JsonSerializer.DeserializeAsync<PartialDownloadState>(
             input, JsonOptions, cancellationToken).ConfigureAwait(false);
         if (state is null || state.RequestId != requestId ||
+            string.IsNullOrWhiteSpace(state.Host) ||
+            string.IsNullOrWhiteSpace(state.FileName) ||
+            state.FileName != SafeDownloadWriter.SanitizeFileName(state.FileName) ||
+            state.Validator is null ||
             state.BytesReceived < 0 || state.TotalBytes <= 0 ||
             state.BytesReceived > state.TotalBytes ||
             new FileInfo(partPath).Length != state.BytesReceived)
             throw new InvalidDataException("Partial download metadata is invalid or inconsistent.");
-        _ = new ResumeValidator(state.Validator.HeaderName, state.Validator.Value);
+
+        try
+        {
+            _ = new ResumeValidator(state.Validator.HeaderName, state.Validator.Value);
+        }
+        catch (ArgumentException exception)
+        {
+            throw new InvalidDataException("Partial download validator metadata is invalid.", exception);
+        }
         return state;
     }
 
