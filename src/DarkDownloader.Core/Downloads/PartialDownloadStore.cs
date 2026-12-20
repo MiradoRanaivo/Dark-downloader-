@@ -231,7 +231,6 @@ public sealed class PartialDownloadStore
                 };
                 await SaveMetadataAsync(updated, CancellationToken.None).ConfigureAwait(false);
                 current = updated;
-                progress?.Report(new DownloadProgress(current.BytesReceived, current.TotalBytes));
             }
             catch
             {
@@ -239,6 +238,7 @@ public sealed class PartialDownloadStore
                 await destination.FlushAsync(CancellationToken.None).ConfigureAwait(false);
                 throw;
             }
+            progress?.Report(new DownloadProgress(current.BytesReceived, current.TotalBytes));
         }
     }
 
