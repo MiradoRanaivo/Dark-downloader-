@@ -6,6 +6,28 @@ namespace DarkDownloader.Core.Tests;
 
 public sealed class PartialDownloadStoreTests
 {
+    private sealed class FailsAfterFirstReadStream(byte[] firstRead) : Stream
+    {
+        private bool _read;
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (_read) throw new IOException("Simulated interrupted network stream.");
+            _read = true;
+            firstRead.AsMemory().CopyTo(buffer);
+            return ValueTask.FromResult(firstRead.Length);
+        }
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override void Flush() => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
     [Fact]
     public async Task CreatesPartialAndMetadataFilesWithOwnerOnlyPermissionsOnLinux()
     {
@@ -110,6 +132,28 @@ public sealed class PartialDownloadStoreTests
             await File.WriteAllBytesAsync(store.GetPartialPath(id), new byte[] { 9 });
 
             await Assert.ThrowsAsync<InvalidDataException>(() => store.LoadAsync(id));
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [Fact]
+    public async Task StreamedAppendKeepsCommittedBytesWhenResponseIsInterrupted()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "darkdl-partial", Guid.NewGuid().ToString("N"));
+        var id = Guid.NewGuid();
+        try
+        {
+            var store = new PartialDownloadStore(root);
+            var state = await store.CreateAsync(id, "media.example", "archive.bin", 6,
+                new ResumeValidator("ETag", "\\"revision-1\\""));
+
+            await Assert.ThrowsAsync<IOException>(() => store.AppendStreamedAsync(
+                state, new FailsAfterFirstReadStream(new byte[] { 1, 2, 3 }), 100));
+
+            var loaded = await store.LoadAsync(id);
+            Assert.NotNull(loaded);
+            Assert.Equal(3, loaded.BytesReceived);
+            Assert.Equal(new byte[] { 1, 2, 3 }, await File.ReadAllBytesAsync(store.GetPartialPath(id)));
         }
         finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
     }
