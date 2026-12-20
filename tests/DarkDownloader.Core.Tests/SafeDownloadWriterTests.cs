@@ -116,6 +116,58 @@ public sealed class SafeDownloadWriterTests
         }
     }
 
+    [Fact]
+    public async Task ConcurrentWritesWithSameNameReceiveUniqueFiles()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "darkdl-tests", Guid.NewGuid().ToString("N"));
+        try
+        {
+            var writer = new SafeDownloadWriter(root);
+            var writes = Enumerable.Range(0, 12).Select(async index =>
+            {
+                var bytes = Encoding.UTF8.GetBytes($"payload-{index}");
+                await using var input = new MemoryStream(bytes);
+                return await writer.WriteAsync(input, "shared.bin", 1024);
+            });
+
+            var results = await Task.WhenAll(writes);
+
+            Assert.Equal(12, results.Select(result => result.FileName).Distinct(StringComparer.Ordinal).Count());
+            foreach (var result in results)
+                Assert.Equal($"payload-{Path.GetFileNameWithoutExtension(result.FileName) switch
+                {
+                    "shared" => "0",
+                    _ => results.ToList().IndexOf(result).ToString()
+                }}", await File.ReadAllTextAsync(result.FullPath));
+        }
+        finally
+        {
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task RejectsSymbolicLinkAsPartialSourceOnLinux()
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        var root = Path.Combine(Path.GetTempPath(), "darkdl-tests", Guid.NewGuid().ToString("N"));
+        var source = Path.Combine(Path.GetTempPath(), $"darkdl-source-{Guid.NewGuid():N}.bin");
+        var link = Path.Combine(Path.GetTempPath(), $"darkdl-link-{Guid.NewGuid():N}.bin");
+        try
+        {
+            await File.WriteAllTextAsync(source, "partial");
+            File.CreateSymbolicLink(link, source);
+            await Assert.ThrowsAsync<InvalidDataException>(() =>
+                new SafeDownloadWriter(root).PublishPartialAsync(link, "published.bin", 7, 100));
+        }
+        finally
+        {
+            if (File.Exists(link)) File.Delete(link);
+            if (File.Exists(source)) File.Delete(source);
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
+    }
+
     private sealed class InlineProgress<T>(Action<T> report) : IProgress<T>
     {
         public void Report(T value) => report(value);
