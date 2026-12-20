@@ -60,6 +60,57 @@ public sealed class DownloadEngineCancellationTests
         }
     }
 
+    private sealed class WaitingTransport : IOutboundTransport
+    {
+        private readonly TaskCompletionSource _sendStarted =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task SendStarted => _sendStarted.Task;
+
+        public async Task<OutboundResponse> SendAsync(
+            OutboundRequest request,
+            NetworkRoutePolicy route,
+            CancellationToken cancellationToken = default)
+        {
+            _sendStarted.TrySetResult();
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            throw new InvalidOperationException("Unreachable after cancellation.");
+        }
+    }
+
+    [Fact]
+    public async Task CancellationWhileConnectingMarksRequestCancelledWithoutCreatingFiles()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "darkdl-tests", Guid.NewGuid().ToString("N"));
+        var queue = new DownloadQueue();
+        var approvals = new AllowList();
+        var request = queue.Submit("https://media.example/file");
+        queue.Approve(request.Id, approvals);
+        var transport = new WaitingTransport();
+        var engine = new DownloadEngine(
+            queue, approvals, transport, NetworkRoutePolicy.Direct(),
+            new SafeDownloadWriter(root), maximumBytes: 1024);
+
+        try
+        {
+            using var cancellation = new CancellationTokenSource();
+            var download = engine.DownloadAsync(request.Id, cancellation.Token);
+
+            await transport.SendStarted.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal(DownloadStatus.Connecting, queue.Get(request.Id).Status);
+
+            cancellation.Cancel();
+
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => download);
+            Assert.Equal(DownloadStatus.Cancelled, queue.Get(request.Id).Status);
+            Assert.False(Directory.Exists(root));
+        }
+        finally
+        {
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
+    }
+
     [Fact]
     public async Task CancellationDuringBodyReadMarksRequestCancelledAndRemovesTemporaryFile()
     {
