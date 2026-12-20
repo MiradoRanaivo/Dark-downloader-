@@ -1,6 +1,6 @@
 # Étape 0 — Cadrage confidentialité et modèle de menace
 
-**Statut : BROUILLON — décisions 1 à 4 approuvées ; décisions 5 et 6 et cadrage général en attente**  
+**Statut : BROUILLON — décisions 1 à 5 approuvées ; décision 6 et cadrage général en attente**  
 **Branche :** `feature/cross-platform-core`  
 **Périmètre :** v1 Windows et Linux, téléchargements HTTP(S), Tor externe en mode strict. Tor géré et kill switch système hors v1.
 
@@ -108,7 +108,9 @@ Les partiels et métadonnées ne doivent pas être placés dans le dossier des f
 **Décision :** maximum 3 tentatives après l'échec initial, uniquement pour les erreurs transitoires (coupure, timeout, 5xx sélectionnés). Délais : 1 s, 2 s, 4 s. Pas de nouvelle tentative pour refus de sécurité, source non approuvée, réponse incohérente, certificat TLS invalide, fichier distant modifié ou annulation utilisateur. Chaque tentative réapplique les règles réseau et d'approbation.
 
 ### Décision 5 — Historique
-**Proposition :** désactivé par défaut. Si l'utilisateur l'active, ne conserver que nom final, hôte, date, taille et SHA-256. Jamais d'URL complète, paramètres, fragments, cookies ou en-têtes d'authentification. Suppression manuelle disponible.
+<approved>**APPROUVÉE PAR L'UTILISATEUR** — historique désactivé par défaut ; s'il est activé, seules les métadonnées minimales sont conservées et la suppression manuelle est disponible.</approved>
+
+**Décision :** historique désactivé par défaut. Si l'utilisateur l'active, ne conserver que le nom final, l'hôte, la date, la taille et le SHA-256. Ne jamais enregistrer l'URL complète, les paramètres, les fragments, les cookies ou les en-têtes d'authentification. Suppression manuelle disponible.
 
 ### Décision 6 — Périmètre v1
 **Proposition :**
@@ -123,7 +125,7 @@ Les partiels et métadonnées ne doivent pas être placés dans le dossier des f
 - [x] Décision 2 : conserver les partiels fiables pendant la session, supprimer à l'annulation explicite ou à la fermeture (approuvée).
 - [x] Décision 3 : HTTP uniquement vers `.onion` en Tor Strict, public HTTPS-only, redirections mixtes bloquées (approuvée).
 - [x] Décision 4 : jusqu'à 3 nouvelles tentatives pour erreurs transitoires, délais 1/2/4 s, exclusions de sécurité (approuvée).
-- [ ] Décision 5 approuvée ou modifiée.
+- [x] Décision 5 : historique désactivé par défaut, métadonnées minimales uniquement, suppression manuelle (approuvée).
 - [ ] Décision 6 approuvée ou modifiée.
 
 **Aucune étape de reprise automatique ne doit commencer tant que ces éléments ne sont pas approuvés.**
