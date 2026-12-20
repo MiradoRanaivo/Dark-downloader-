@@ -1,6 +1,6 @@
 # Étape 0 — Cadrage confidentialité et modèle de menace
 
-**Statut : BROUILLON — décision 1 approuvée ; décisions 2 à 6 et cadrage général en attente**  
+**Statut : BROUILLON — décisions 1 et 2 approuvées ; décisions 3 à 6 et cadrage général en attente**  
 **Branche :** `feature/cross-platform-core`  
 **Périmètre :** v1 Windows et Linux, téléchargements HTTP(S), Tor externe en mode strict. Tor géré et kill switch système hors v1.
 
@@ -87,12 +87,15 @@ Les partiels et métadonnées ne doivent pas être placés dans le dossier des f
 **Conséquence :** pas de reprise automatique après fermeture ou crash. Cela évite de devoir persister l'URL complète ou un secret de reprise.
 
 ### Décision 2 — Sort des fichiers partiels
-**Proposition :**
+<approved>**APPROUVÉE PAR L'UTILISATEUR** — conservation des partiels fiables pendant la session.</approved>
+**Décision :**
 - pause et erreur réseau temporaire : conserver le partiel validé pendant la session ;
 - annulation explicite par l'utilisateur : supprimer immédiatement partiel et métadonnées ;
 - ETag/Last-Modified changé ou incohérence : ne jamais réutiliser les octets ; supprimer le partiel et recommencer depuis zéro après nouvelle validation de la source ;
 - fermeture normale : supprimer les partiels restants ;
 - crash : supprimer les partiels orphelins au prochain démarrage.
+
+**Précision de sécurité :** la conservation ne vaut que pour les octets dont la taille et les métadonnées ont été validées et synchronisées. Une reprise ne doit jamais concaténer une réponse non validée ni publier un fichier incomplet.
 
 ### Décision 3 — HTTP pour les adresses `.onion`
 **Proposition :** autoriser `http://` uniquement pour les destinations `.onion` en mode Tor Strict ; les destinations publiques restent HTTPS-only. Bloquer les redirections entre une adresse `.onion` et un domaine public dans les deux sens, afin d'éviter un changement de route ou une fuite de contexte. TLS reste utilisé lorsqu'un service onion le propose en HTTPS.
@@ -113,7 +116,7 @@ Les partiels et métadonnées ne doivent pas être placés dans le dossier des f
 - [ ] Modèle de menace accepté.
 - [ ] Inventaire des données et emplacements accepté.
 - [x] Décision 1 : reprise limitée à la session en cours (approuvée).
-- [ ] Décision 2 approuvée ou modifiée.
+- [x] Décision 2 : conserver les partiels fiables pendant la session, supprimer à l'annulation explicite ou à la fermeture (approuvée).
 - [ ] Décision 3 approuvée ou modifiée.
 - [ ] Décision 4 approuvée ou modifiée.
 - [ ] Décision 5 approuvée ou modifiée.
