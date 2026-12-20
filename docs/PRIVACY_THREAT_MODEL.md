@@ -1,6 +1,6 @@
 # Étape 0 — Cadrage confidentialité et modèle de menace
 
-**Statut : BROUILLON — décisions 1 et 2 approuvées ; décisions 1 à 3 approuvées ; décisions 4 à 6 et cadrage général en attente**  
+**Statut : BROUILLON — décisions 1 à 3 approuvées ; décisions 4 à 6 et cadrage général en attente**  
 **Branche :** `feature/cross-platform-core`  
 **Périmètre :** v1 Windows et Linux, téléchargements HTTP(S), Tor externe en mode strict. Tor géré et kill switch système hors v1.
 
