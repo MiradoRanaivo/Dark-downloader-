@@ -182,8 +182,8 @@ public sealed class SafeDownloadWriter
             // The destination was atomically created by this writer as a
             // reservation. Replacing only that reservation avoids the
             // check-then-move race between concurrent publishers.
-            File.Move(temporaryPath, candidate.Value.Path, overwrite: true);
-            return candidate.Value;
+            File.Move(temporaryPath, candidate.Path, overwrite: true);
+            return candidate;
         }
         catch
         {
