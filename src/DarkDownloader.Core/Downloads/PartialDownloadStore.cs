@@ -235,7 +235,7 @@ public sealed class PartialDownloadStore
             }
             catch
             {
-                await destination.SetLength(previousBytes).ConfigureAwait(false);
+                destination.SetLength(previousBytes);
                 await destination.FlushAsync(CancellationToken.None).ConfigureAwait(false);
                 throw;
             }
