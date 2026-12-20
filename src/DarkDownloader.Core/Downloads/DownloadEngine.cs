@@ -87,7 +87,7 @@ public sealed class DownloadEngine
                 if (contentLength is > 0 && validator is not null)
                 {
                     var partial = await _partialStore.CreateAsync(
-                        requestId, current.Host, fileName, contentLength.Value,
+                        requestId, request.Host, fileName, contentLength.Value,
                         validator, cancellationToken).ConfigureAwait(false);
                     var checkpoint = await _partialStore.AppendStreamedAsync(
                         partial, response.Content, _maximumBytes, cancellationToken, progress).ConfigureAwait(false);
