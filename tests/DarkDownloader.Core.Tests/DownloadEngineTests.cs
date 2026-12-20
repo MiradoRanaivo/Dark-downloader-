@@ -204,7 +204,7 @@ public sealed class DownloadEngineTests
             queue.Approve(request.Id, allow);
 
             var partialStore = new PartialDownloadStore(partialRoot);
-                new ResumeValidator("ETag", "\"revision-1\""));
+            var validator = new ResumeValidator("ETag", "\\"revision-1\\"");
             var state = await partialStore.CreateAsync(
                 request.Id, "media.example", "archive.bin", 6, validator);
             state = await partialStore.AppendValidatedAsync(
