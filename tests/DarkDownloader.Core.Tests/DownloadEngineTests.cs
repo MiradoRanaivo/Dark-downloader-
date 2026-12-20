@@ -30,6 +30,46 @@ public sealed class DownloadEngineTests
         }
     }
 
+    private sealed class FailsAfterFirstReadStream(byte[] firstRead) : Stream
+    {
+        private bool _read;
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (_read) throw new IOException("Simulated interrupted response.");
+            _read = true;
+            firstRead.AsMemory().CopyTo(buffer);
+            return ValueTask.FromResult(firstRead.Length);
+        }
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override void Flush() => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
+
+    private sealed class InterruptedTransport(Uri uri) : IOutboundTransport
+    {
+        public Task<OutboundResponse> SendAsync(OutboundRequest request, NetworkRoutePolicy route,
+            CancellationToken cancellationToken = default)
+        {
+            IReadOnlyDictionary<string, IReadOnlyList<string>> headers =
+                new Dictionary<string, IReadOnlyList<string>>(StringComparer.OrdinalIgnoreCase)
+                {
+                    ["Content-Length"] = new[] { "6" },
+                    ["ETag"] = new[] { "\\"revision-1\\"" },
+                    ["Content-Disposition"] = new[] { "attachment; filename=archive.bin" }
+                };
+            return Task.FromResult(new OutboundResponse(HttpStatusCode.OK, uri, headers,
+                new FailsAfterFirstReadStream(new byte[] { 1, 2, 3 })));
+        }
+    }
+
     private static OutboundResponse Response(HttpStatusCode status, Uri uri, string body,
         params (string Name, string Value)[] headers)
     {
@@ -107,6 +147,48 @@ public sealed class DownloadEngineTests
             Assert.Empty(Directory.EnumerateFiles(root));
         }
         finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [Fact]
+    public async Task FreshDownloadAutomaticallyCheckpointsAndCanResumeAfterInterruption()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "darkdl-resume", Guid.NewGuid().ToString("N"));
+        var partialRoot = Path.Combine(Path.GetTempPath(), "darkdl-resume-state", Guid.NewGuid().ToString("N"));
+        try
+        {
+            var queue = new DownloadQueue();
+            var request = queue.Submit("https://media.example/files/archive.bin");
+            var allow = new AllowList("media.example");
+            queue.Approve(request.Id, allow);
+            var partialStore = new PartialDownloadStore(partialRoot);
+            var engine = new DownloadEngine(queue, allow, new InterruptedTransport(request.Source),
+                NetworkRoutePolicy.Direct(), new SafeDownloadWriter(root), 100, partialStore: partialStore);
+
+            await Assert.ThrowsAsync<IOException>(() => engine.DownloadAsync(request.Id));
+
+            var partial = await partialStore.LoadAsync(request.Id);
+            Assert.NotNull(partial);
+            Assert.Equal(3, partial.BytesReceived);
+            Assert.Equal(DownloadStatus.Failed, queue.Get(request.Id).Status);
+
+            var resumeTransport = new FakeTransport(Response(HttpStatusCode.PartialContent, request.Source, "def",
+                ("Content-Range", "bytes 3-5/6"),
+                ("Content-Length", "3"),
+                ("ETag", "\\"revision-1\\"")));
+            var resumeEngine = new DownloadEngine(queue, allow, resumeTransport,
+                NetworkRoutePolicy.Direct(), new SafeDownloadWriter(root), 100, partialStore: partialStore);
+
+            var stored = await resumeEngine.ResumeAsync(request.Id, partialStore);
+
+            Assert.Equal(new byte[] { 1, 2, 3, 100, 101, 102 }, await File.ReadAllBytesAsync(stored.FullPath));
+            Assert.Equal(DownloadStatus.Completed, queue.Get(request.Id).Status);
+            Assert.Null(await partialStore.LoadAsync(request.Id));
+        }
+        finally
+        {
+            if (Directory.Exists(root)) Directory.Delete(root, true);
+            if (Directory.Exists(partialRoot)) Directory.Delete(partialRoot, true);
+        }
     }
 
     [Fact]
