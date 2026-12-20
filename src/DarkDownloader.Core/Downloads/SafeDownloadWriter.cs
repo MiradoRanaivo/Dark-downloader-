@@ -70,8 +70,7 @@ public sealed class SafeDownloadWriter
                 digest = Convert.ToHexString(hash.GetHashAndReset()).ToLowerInvariant();
             }
 
-            var (finalName, finalPath) = ReserveFinalPath(safeName);
-            File.Move(temporaryPath, finalPath, overwrite: false);
+            var (finalName, finalPath) = PublishWithoutOverwrite(temporaryPath, safeName);
             return new StoredDownload(finalName, finalPath, total, digest);
         }
         catch
@@ -97,13 +96,19 @@ public sealed class SafeDownloadWriter
         if (expectedBytes < 0 || expectedBytes > maximumBytes || maximumBytes <= 0)
             throw new ArgumentOutOfRangeException(nameof(expectedBytes));
 
+        var sourceInfo = new FileInfo(Path.GetFullPath(partialPath));
+        sourceInfo.Refresh();
+        if (sourceInfo.LinkTarget is not null ||
+            (sourceInfo.Exists && (sourceInfo.Attributes & FileAttributes.ReparsePoint) != 0))
+            throw new InvalidDataException("Partial download source must not be a symbolic link or reparse point.");
+
         var safeName = SanitizeFileName(suggestedFileName);
         var temporaryPath = Path.Combine(_rootDirectory, $".darkdl-{Guid.NewGuid():N}.part");
         long total = 0;
         try
         {
             string digest;
-            await using (var source = new FileStream(partialPath, FileMode.Open, FileAccess.Read,
+            await using (var source = new FileStream(sourceInfo.FullName, FileMode.Open, FileAccess.Read,
                 FileShare.Read, BufferSize, FileOptions.Asynchronous | FileOptions.SequentialScan))
             await using (var destination = new FileStream(temporaryPath, FileMode.CreateNew, FileAccess.Write,
                 FileShare.None, BufferSize, FileOptions.Asynchronous | FileOptions.SequentialScan))
@@ -127,8 +132,7 @@ public sealed class SafeDownloadWriter
 
             if (total != expectedBytes)
                 throw new InvalidDataException("Partial file length does not match its committed metadata.");
-            var (finalName, finalPath) = ReserveFinalPath(safeName);
-            File.Move(temporaryPath, finalPath, overwrite: false);
+            var (finalName, finalPath) = PublishWithoutOverwrite(temporaryPath, safeName);
             return new StoredDownload(finalName, finalPath, total, digest);
         }
         catch
@@ -166,6 +170,26 @@ public sealed class SafeDownloadWriter
         };
         if (reserved.Contains(stem)) result = "_" + result;
         return result;
+    }
+
+    private (string Name, string Path) PublishWithoutOverwrite(string temporaryPath, string safeName)
+    {
+        for (var attempt = 0; attempt < 10_000; attempt++)
+        {
+            var candidate = ReserveFinalPath(safeName);
+            try
+            {
+                File.Move(temporaryPath, candidate.Path, overwrite: false);
+                return candidate;
+            }
+            catch (IOException) when (File.Exists(candidate.Path) || Directory.Exists(candidate.Path))
+            {
+                // Another writer claimed this name after it was checked.
+                // Re-reserve a suffixed name and retry without overwriting.
+            }
+        }
+
+        throw new IOException("Could not publish the download under a unique filename.");
     }
 
     private (string Name, string Path) ReserveFinalPath(string safeName)
