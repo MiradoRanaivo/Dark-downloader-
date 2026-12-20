@@ -130,4 +130,42 @@ public sealed class PartialDownloadStoreTests
         }
         finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
     }
+    [Fact]
+    public async Task ConcurrentAppendsUsingSameStateCannotBothCommit()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "darkdl-partial", Guid.NewGuid().ToString("N"));
+        var id = Guid.NewGuid();
+        try
+        {
+            var store = new PartialDownloadStore(root);
+            var state = await store.CreateAsync(id, "media.example", "archive.bin", 6,
+                new ResumeValidator("ETag", "\"revision-1\""));
+            var range = new ValidatedContentRange(0, 2, 6);
+
+            var attempts = await Task.WhenAll(
+                CaptureAppendAsync(store, state, range, new byte[] { 1, 2, 3 }),
+                CaptureAppendAsync(store, state, range, new byte[] { 4, 5, 6 }));
+
+            Assert.Single(attempts.Where(result => result is null));
+            Assert.Single(attempts.Where(result => result is InvalidDataException));
+            Assert.Equal(3, new FileInfo(store.GetPartialPath(id)).Length);
+            Assert.Equal(3, (await store.LoadAsync(id))!.BytesReceived);
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    private static async Task<Exception?> CaptureAppendAsync(
+        PartialDownloadStore store,
+        PartialDownloadState state,
+        ValidatedContentRange range,
+        byte[] bytes)
+    {
+        try
+        {
+            await store.AppendValidatedAsync(state, range, new MemoryStream(bytes), 100);
+            return null;
+        }
+        catch (Exception exception) { return exception; }
+    }
+
 }
