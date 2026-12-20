@@ -50,6 +50,7 @@ public sealed class SafeDownloadWriter
                 BufferSize, FileOptions.Asynchronous | FileOptions.SequentialScan))
             using (var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256))
             {
+                SetPrivateFilePermissions(temporaryPath);
                 var buffer = new byte[BufferSize];
                 while (true)
                 {
@@ -108,6 +109,7 @@ public sealed class SafeDownloadWriter
                 FileShare.None, BufferSize, FileOptions.Asynchronous | FileOptions.SequentialScan))
             using (var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256))
             {
+                SetPrivateFilePermissions(temporaryPath);
                 var buffer = new byte[BufferSize];
                 while (true)
                 {
@@ -186,6 +188,12 @@ public sealed class SafeDownloadWriter
         }
 
         throw new IOException("Could not reserve a unique destination filename.");
+    }
+
+    private static void SetPrivateFilePermissions(string path)
+    {
+        if (OperatingSystem.IsLinux())
+            File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
     }
 
     private static void TryDelete(string path)
