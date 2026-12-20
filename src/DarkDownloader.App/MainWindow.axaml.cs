@@ -20,6 +20,8 @@ public partial class MainWindow : Window
     private readonly ApprovedHostRegistry _approvals = new();
     private readonly DownloadRuntime _runtime;
     private readonly ObservableCollection<QueueRow> _rows = new();
+    private CancellationTokenSource? _activeDownload;
+    private Guid? _activeRequestId;
 
     public MainWindow()
     {
@@ -30,7 +32,11 @@ public partial class MainWindow : Window
         _runtime = DownloadRuntime.CreateDirect(_queue, _approvals, destination,
             maximumBytes: 10L * 1024 * 1024 * 1024);
         QueueList.ItemsSource = _rows;
-        Closed += (_, _) => _runtime.Dispose();
+        Closed += (_, _) =>
+        {
+            _activeDownload?.Cancel();
+            _runtime.Dispose();
+        };
     }
 
     private void OnAddClicked(object? sender, RoutedEventArgs e)
@@ -65,18 +71,15 @@ public partial class MainWindow : Window
     private void UpdateSelectionButtons()
     {
         var selected = QueueList.SelectedItem as QueueRow;
-        if (selected is null)
-        {
-            ApproveButton.IsEnabled = false;
-            DenyButton.IsEnabled = false;
-            DownloadButton.IsEnabled = false;
-            return;
-        }
-
-        var item = _queue.Get(selected.Id);
-        ApproveButton.IsEnabled = item.Status == DownloadStatus.Pending && !item.IsOnion;
-        DenyButton.IsEnabled = item.Status == DownloadStatus.Pending;
-        DownloadButton.IsEnabled = item.Status == DownloadStatus.Approved && !item.IsOnion;
+        var isBusy = _activeRequestId.HasValue;
+        ApproveButton.IsEnabled = !isBusy && selected is not null &&
+            _queue.Get(selected.Id).Status == DownloadStatus.Pending && !_queue.Get(selected.Id).IsOnion;
+        DenyButton.IsEnabled = !isBusy && selected is not null &&
+            _queue.Get(selected.Id).Status == DownloadStatus.Pending;
+        DownloadButton.IsEnabled = !isBusy && selected is not null &&
+            _queue.Get(selected.Id).Status == DownloadStatus.Approved && !_queue.Get(selected.Id).IsOnion;
+        CancelButton.IsEnabled = isBusy;
+        AddButton.IsEnabled = !isBusy;
     }
 
     private void OnApproveClicked(object? sender, RoutedEventArgs e)
@@ -114,23 +117,69 @@ public partial class MainWindow : Window
 
     private async void OnDownloadClicked(object? sender, RoutedEventArgs e)
     {
-        if (QueueList.SelectedItem is not QueueRow selected) return;
-        DownloadButton.IsEnabled = false;
-        ApproveButton.IsEnabled = false;
-        DenyButton.IsEnabled = false;
+        if (QueueList.SelectedItem is not QueueRow selected || _activeRequestId.HasValue) return;
+
+        _activeDownload = new CancellationTokenSource();
+        _activeRequestId = selected.Id;
+        DownloadProgressBar.Value = 0;
+        DownloadProgressBar.IsIndeterminate = true;
+        DownloadProgressBar.IsVisible = true;
+        ProgressText.Text = "Waiting for response headers…";
         StatusText.Text = $"Connecting to {selected.Host} using Direct HTTPS…";
+        UpdateSelectionButtons();
+
+        var progress = new Progress<DownloadProgress>(value =>
+        {
+            if (_activeRequestId != selected.Id) return;
+            if (value.TotalBytes is > 0)
+            {
+                DownloadProgressBar.IsIndeterminate = false;
+                DownloadProgressBar.Value = value.Percentage ?? 0;
+                ProgressText.Text = $"{value.BytesReceived:N0} / {value.TotalBytes.Value:N0} bytes · {value.Percentage:F1}%";
+            }
+            else
+            {
+                DownloadProgressBar.IsIndeterminate = true;
+                ProgressText.Text = $"{value.BytesReceived:N0} bytes received";
+            }
+        });
+
         try
         {
-            var stored = await _runtime.Engine.DownloadAsync(selected.Id);
+            var stored = await _runtime.Engine.DownloadAsync(selected.Id, _activeDownload.Token, progress);
             ReplaceRow(_queue.Get(selected.Id));
-            StatusText.Text = $"Completed: {stored.FileName} · {stored.BytesWritten:N0} bytes · SHA-256 {stored.Sha256}";
+            DownloadProgressBar.IsIndeterminate = false;
+            DownloadProgressBar.Value = 100;
+            ProgressText.Text = $"{stored.BytesWritten:N0} bytes · SHA-256 {stored.Sha256}";
+            StatusText.Text = $"Completed: {stored.FileName}";
+        }
+        catch (OperationCanceledException)
+        {
+            ReplaceRow(_queue.Get(selected.Id));
+            ProgressText.Text = "Download cancelled. Temporary data was discarded.";
+            StatusText.Text = "Download cancelled.";
         }
         catch (Exception ex)
         {
             ReplaceRow(_queue.Get(selected.Id));
+            ProgressText.Text = "";
             StatusText.Text = $"Download failed: {ex.Message}";
         }
-        UpdateSelectionButtons();
+        finally
+        {
+            _activeDownload.Dispose();
+            _activeDownload = null;
+            _activeRequestId = null;
+            UpdateSelectionButtons();
+        }
+    }
+
+    private void OnCancelClicked(object? sender, RoutedEventArgs e)
+    {
+        if (_activeDownload is null) return;
+        CancelButton.IsEnabled = false;
+        StatusText.Text = "Cancellation requested…";
+        _activeDownload.Cancel();
     }
 
     private void ReplaceRow(DownloadRequest item)
