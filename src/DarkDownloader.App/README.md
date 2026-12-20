@@ -4,14 +4,27 @@ Cross-platform Avalonia desktop shell for Windows and Linux.
 
 ## Current scope
 - Dark Fluent UI and URL submission.
-- URLs are passed through `DarkDownloader.Core.DownloadQueue` and its URL policy.
-- The visible queue uses safe summaries (hostname/status only), not complete URLs.
-- A user can explicitly approve or deny a pending request for its exact hostname.
-- Approval is per queue item and in-memory only; it is not a persistent allow-list.
-- Adding or approving a URL never starts network activity.
+- URLs are passed through the Core queue and URL policy.
+- The visible queue shows host/status summaries, not complete source URLs.
+- Each pending public HTTPS request requires an explicit exact-host approval.
+- Approval is in-memory for the current app session; it is not persisted.
+- Adding a URL or approving a host never starts network activity by itself.
 
-## Runtime integration status
-The UI shell currently exposes safe queue and source-decision operations only. It does not yet execute downloads. The Core now contains a Direct HTTPS transport with connection-time DNS answer checks and exact-IP socket connection, plus the Tor SOCKS5 external transport. Neither transport has yet been wired to the desktop UI. Managed-Tor lifecycle and OS firewall/kill-switch integration are not implemented. The current runtime composition is not yet wired to the UI. A future runtime must provide a transport matching the selected route and must fail closed. Do not add an automatic direct fallback.
+## Direct HTTPS integration
+- The UI and DownloadEngine share the same DownloadQueue instance.
+- An in-memory ApprovedHostRegistry is shared with the engine.
+- The Download button starts the Core DownloadEngine using Direct HTTPS only.
+- Completed files are saved under the user's Documents/Dark Downloader directory.
+- The current per-file size limit is 10 GiB.
+- Onion requests are shown as requiring Tor and cannot be approved in this Direct-only UI.
+- The queue row is refreshed after completion or failure.
+
+## Deliberate limitations
+- Tor external and managed modes are not yet exposed in the UI. There is no silent direct fallback.
+- Pause, cancel, live byte progress, concurrency controls, and resume UI are not implemented.
+- The app currently supports public HTTPS downloads only; HTTP and onion destinations are not enabled by this UI.
+- Direct transport DNS/IP pinning and the filesystem writer still require broader adversarial testing on Windows and Linux.
+- No OS-level kill switch is implemented. Do not interpret Direct mode as providing Tor-style anonymity or firewall leak protection.
 
 ## Build/run with .NET 11 SDK
 ```sh
