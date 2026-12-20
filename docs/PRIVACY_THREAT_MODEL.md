@@ -1,6 +1,6 @@
 # Étape 0 — Cadrage confidentialité et modèle de menace
 
-**Statut : BROUILLON — décisions 1 à 6 approuvées ; audit statique effectué ; validation finale du cadrage général en attente**  
+**Statut : APPROUVÉ — décisions 1 à 6, modèle de menace et inventaire du stockage validés par l'utilisateur ; écarts d'implémentation suivis dans l'audit**  
 **Branche :** `feature/cross-platform-core`  
 **Périmètre :** v1 Windows et Linux, téléchargements HTTP(S), Tor externe en mode strict. Tor géré et kill switch système hors v1.
 
@@ -127,8 +127,8 @@ Le rapport détaillé est disponible dans `docs/STEP0_TECHNICAL_AUDIT.md`. L'aud
 
 ## 7. Conditions d'approbation
 
-- [ ] Modèle de menace accepté après lecture du rapport d'audit statique.
-- [ ] Inventaire des données et emplacements accepté, en tenant compte des écarts d'implémentation documentés.
+- [x] Modèle de menace accepté après lecture du rapport d'audit statique.
+- [x] Inventaire des données et emplacements accepté, en tenant compte des écarts d'implémentation documentés.
 - [x] Décision 1 : reprise limitée à la session en cours (approuvée).
 - [x] Décision 2 : conserver les partiels fiables pendant la session, supprimer à l'annulation explicite ou à la fermeture (approuvée).
 - [x] Décision 3 : HTTP uniquement vers `.onion` en Tor Strict, public HTTPS-only, redirections mixtes bloquées (approuvée).
@@ -136,4 +136,4 @@ Le rapport détaillé est disponible dans `docs/STEP0_TECHNICAL_AUDIT.md`. L'aud
 - [x] Décision 5 : historique désactivé par défaut, métadonnées minimales uniquement, suppression manuelle (approuvée).
 - [x] Décision 6 : périmètre v1 Windows/Linux, Direct HTTPS, Tor externe SOCKS5 strict, reprise de session, fichiers inertes, paramètres minimaux et extension Firefox/Chrome (approuvée).
 
-**Aucune étape de reprise automatique ne doit commencer tant que ces éléments ne sont pas approuvés.**
+**Le cadrage de l'étape 0 est approuvé. Les écarts techniques documentés dans `docs/STEP0_TECHNICAL_AUDIT.md` restent des exigences obligatoires de réalisation et de validation avant la v1.**
