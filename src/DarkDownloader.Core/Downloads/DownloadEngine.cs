@@ -17,6 +17,7 @@ public sealed class DownloadEngine
     private readonly IOutboundTransport _transport;
     private readonly NetworkRoutePolicy _route;
     private readonly SafeDownloadWriter _writer;
+    private readonly PartialDownloadStore _partialStore;
     private readonly long _maximumBytes;
     private readonly int _maximumRedirects;
 
@@ -27,13 +28,15 @@ public sealed class DownloadEngine
         NetworkRoutePolicy route,
         SafeDownloadWriter writer,
         long maximumBytes,
-        int maximumRedirects = RedirectPolicy.DefaultMaximumRedirects)
+        int maximumRedirects = RedirectPolicy.DefaultMaximumRedirects,
+        PartialDownloadStore? partialStore = null)
     {
         _queue = queue ?? throw new ArgumentNullException(nameof(queue));
         _approvedSources = approvedSources ?? throw new ArgumentNullException(nameof(approvedSources));
         _transport = transport ?? throw new ArgumentNullException(nameof(transport));
         _route = route ?? throw new ArgumentNullException(nameof(route));
         _writer = writer ?? throw new ArgumentNullException(nameof(writer));
+        _partialStore = partialStore ?? new PartialDownloadStore();
         if (maximumBytes <= 0) throw new ArgumentOutOfRangeException(nameof(maximumBytes));
         if (maximumRedirects is < 0 or > 20) throw new ArgumentOutOfRangeException(nameof(maximumRedirects));
         _maximumBytes = maximumBytes;
@@ -79,6 +82,26 @@ public sealed class DownloadEngine
 
                 var fileName = GetSuggestedFileName(response.Headers, current.Uri);
                 _queue.MarkDownloading(requestId);
+
+                var validator = TryGetResumeValidator(response.Headers);
+                if (contentLength is > 0 && validator is not null)
+                {
+                    var partial = await _partialStore.CreateAsync(
+                        requestId, current.Host, fileName, contentLength.Value,
+                        validator, cancellationToken).ConfigureAwait(false);
+                    var checkpoint = await _partialStore.AppendStreamedAsync(
+                        partial, response.Content, _maximumBytes, cancellationToken, progress).ConfigureAwait(false);
+                    if (checkpoint.BytesReceived != checkpoint.TotalBytes)
+                        throw new EndOfStreamException("The response ended before the declared representation was complete.");
+
+                    var resumableStored = await _writer.PublishPartialAsync(
+                        _partialStore.GetPartialPath(requestId), checkpoint.FileName,
+                        checkpoint.TotalBytes, _maximumBytes, cancellationToken).ConfigureAwait(false);
+                    _partialStore.Delete(requestId);
+                    _queue.Complete(requestId, resumableStored.FileName);
+                    return resumableStored;
+                }
+
                 var stored = await _writer.WriteAsync(
                     response.Content, fileName, _maximumBytes, cancellationToken,
                     progress, contentLength).ConfigureAwait(false);
@@ -88,6 +111,12 @@ public sealed class DownloadEngine
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
+            try
+            {
+                var partial = await _partialStore.LoadAsync(requestId, CancellationToken.None).ConfigureAwait(false);
+                if (partial is { BytesReceived: 0 }) _partialStore.Delete(requestId);
+            }
+            catch (Exception) { /* Preserve cancellation; partial-state validation can be retried separately. */ }
             try { _queue.Cancel(requestId); }
             catch (InvalidOperationException) { }
             throw;
@@ -189,6 +218,26 @@ public sealed class DownloadEngine
             catch (InvalidOperationException) { /* Preserve the original failure. */ }
             throw;
         }
+    }
+
+    private static ResumeValidator? TryGetResumeValidator(
+        IReadOnlyDictionary<string, IReadOnlyList<string>> headers)
+    {
+        if (headers.TryGetValue("ETag", out var etags) && etags.Count == 1 &&
+            !string.IsNullOrWhiteSpace(etags[0]) &&
+            !etags[0].TrimStart().StartsWith("W/", StringComparison.OrdinalIgnoreCase))
+        {
+            try { return new ResumeValidator("ETag", etags[0].Trim()); }
+            catch (ArgumentException) { }
+        }
+
+        if (headers.TryGetValue("Last-Modified", out var modified) && modified.Count == 1 &&
+            !string.IsNullOrWhiteSpace(modified[0]))
+        {
+            try { return new ResumeValidator("Last-Modified", modified[0].Trim()); }
+            catch (ArgumentException) { }
+        }
+        return null;
     }
 
     private static bool IsRedirect(HttpStatusCode status) =>
