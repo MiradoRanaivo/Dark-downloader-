@@ -1,0 +1,75 @@
+using System.Security;
+using DarkDownloader.Core.Storage;
+using Xunit;
+
+namespace DarkDownloader.Core.Tests;
+
+public sealed class PrivateStateDirectoryTests
+{
+    [Fact]
+    public void EnsureCreatedCreatesDirectory()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "darkdl-state", Guid.NewGuid().ToString("N"));
+        try
+        {
+            var result = PrivateStateDirectory.EnsureCreated(root);
+            Assert.Equal(Path.GetFullPath(root), result);
+            Assert.True(Directory.Exists(result));
+        }
+        finally
+        {
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void EnsureCreatedRestrictsLinuxDirectoryToOwner()
+    {
+        if (!OperatingSystem.IsLinux()) return;
+
+        var root = Path.Combine(Path.GetTempPath(), "darkdl-state", Guid.NewGuid().ToString("N"));
+        try
+        {
+            PrivateStateDirectory.EnsureCreated(root);
+            var mode = File.GetUnixFileMode(root);
+            Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute, mode);
+        }
+        finally
+        {
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void EnsureCreatedRejectsFinalDirectorySymlink()
+    {
+        if (OperatingSystem.IsWindows()) return;
+
+        var parent = Path.Combine(Path.GetTempPath(), "darkdl-state", Guid.NewGuid().ToString("N"));
+        var target = Path.Combine(parent, "target");
+        var link = Path.Combine(parent, "link");
+        Directory.CreateDirectory(parent);
+        Directory.CreateDirectory(target);
+        try
+        {
+            Directory.CreateSymbolicLink(link, target);
+            Assert.Throws<SecurityException>(() => PrivateStateDirectory.EnsureCreated(link));
+        }
+        finally
+        {
+            if (Directory.Exists(link)) Directory.Delete(link);
+            if (Directory.Exists(target)) Directory.Delete(target);
+            if (Directory.Exists(parent)) Directory.Delete(parent);
+        }
+    }
+
+    [Fact]
+    public void ResolvePathUsesPlatformPrivateStateLocation()
+    {
+        var path = PrivateStateDirectory.ResolvePath();
+        Assert.True(Path.IsPathFullyQualified(path));
+        Assert.EndsWith("DarkDownloader" + Path.DirectorySeparatorChar + "State", path,
+            StringComparison.OrdinalIgnoreCase == OperatingSystem.IsWindows()
+                ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
+    }
+}
