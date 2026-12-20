@@ -154,6 +154,26 @@ public sealed class PartialDownloadStoreTests
         finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
     }
 
+    [Fact]
+    public async Task RejectsMetadataWithMissingResumeValidator()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "darkdl-partial", Guid.NewGuid().ToString("N"));
+        var id = Guid.NewGuid();
+        try
+        {
+            var store = new PartialDownloadStore(root);
+            await store.CreateAsync(id, "media.example", "archive.bin", 6,
+                new ResumeValidator("ETag", "\"revision-1\""));
+            var invalidMetadata = $"""
+                {"requestId":"{{id}}","host":"media.example","fileName":"archive.bin","bytesReceived":0,"totalBytes":6,"validator":null,"updatedAt":"2026-12-20T00:00:00+00:00"}
+                """;
+            await File.WriteAllTextAsync(store.GetMetadataPath(id), invalidMetadata);
+
+            await Assert.ThrowsAsync<InvalidDataException>(() => store.LoadAsync(id));
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
     private static async Task<Exception?> CaptureAppendAsync(
         PartialDownloadStore store,
         PartialDownloadState state,
