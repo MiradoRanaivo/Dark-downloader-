@@ -1,5 +1,6 @@
 using System.Text.Json;
 using DarkDownloader.Core.Networking;
+using DarkDownloader.Core.Storage;
 
 namespace DarkDownloader.Core.Downloads;
 
@@ -32,11 +33,12 @@ public sealed class PartialDownloadStore
 
     private readonly string _root;
 
+    public PartialDownloadStore() : this(PrivateStateDirectory.ResolvePath()) { }
+
     public PartialDownloadStore(string directory)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(directory);
-        _root = Path.GetFullPath(directory);
-        Directory.CreateDirectory(_root);
+        _root = PrivateStateDirectory.EnsureCreated(directory);
     }
 
     public string GetPartialPath(Guid requestId) =>
@@ -75,6 +77,7 @@ public sealed class PartialDownloadStore
         await using (var part = new FileStream(partPath, FileMode.CreateNew, FileAccess.Write,
             FileShare.None, 1, FileOptions.Asynchronous))
         {
+            SetPrivateFilePermissions(partPath);
             await part.FlushAsync(cancellationToken).ConfigureAwait(false);
         }
 
@@ -108,6 +111,7 @@ public sealed class PartialDownloadStore
             throw new InvalidDataException("Partial download exceeds the configured size limit.");
 
         var partPath = GetPartialPath(state.RequestId);
+        EnsureNotSymbolicLink(partPath);
         var currentLength = File.Exists(partPath) ? new FileInfo(partPath).Length : -1;
         if (currentLength != state.BytesReceived)
             throw new InvalidDataException("Partial file length does not match its metadata.");
@@ -167,6 +171,8 @@ public sealed class PartialDownloadStore
         var metadataPath = GetMetadataPath(requestId);
         var partPath = GetPartialPath(requestId);
         if (!File.Exists(metadataPath) || !File.Exists(partPath)) return null;
+        EnsureNotSymbolicLink(metadataPath);
+        EnsureNotSymbolicLink(partPath);
 
         await using var input = new FileStream(metadataPath, FileMode.Open, FileAccess.Read, FileShare.Read,
             4096, FileOptions.Asynchronous | FileOptions.SequentialScan);
@@ -196,12 +202,27 @@ public sealed class PartialDownloadStore
             await using (var output = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write,
                 FileShare.None, 4096, FileOptions.Asynchronous | FileOptions.WriteThrough))
             {
+                SetPrivateFilePermissions(temporary);
                 await JsonSerializer.SerializeAsync(output, state, JsonOptions, cancellationToken).ConfigureAwait(false);
                 await output.FlushAsync(cancellationToken).ConfigureAwait(false);
             }
             File.Move(temporary, path, overwrite: true);
         }
         finally { TryDelete(temporary); }
+    }
+
+    private static void SetPrivateFilePermissions(string path)
+    {
+        if (OperatingSystem.IsLinux())
+            File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+    }
+
+    private static void EnsureNotSymbolicLink(string path)
+    {
+        FileSystemInfo info = Directory.Exists(path) ? new DirectoryInfo(path) : new FileInfo(path);
+        info.Refresh();
+        if (info.LinkTarget is not null)
+            throw new System.Security.SecurityException("Private partial-download files must not be symbolic links.");
     }
 
     private static void TryDelete(string path)
