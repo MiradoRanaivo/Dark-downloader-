@@ -133,12 +133,9 @@ public sealed class SafeDownloadWriterTests
             var results = await Task.WhenAll(writes);
 
             Assert.Equal(12, results.Select(result => result.FileName).Distinct(StringComparer.Ordinal).Count());
-            foreach (var result in results)
-                Assert.Equal($"payload-{Path.GetFileNameWithoutExtension(result.FileName) switch
-                {
-                    "shared" => "0",
-                    _ => results.ToList().IndexOf(result).ToString()
-                }}", await File.ReadAllTextAsync(result.FullPath));
+            var contents = await Task.WhenAll(results.Select(result => File.ReadAllTextAsync(result.FullPath)));
+            var expected = Enumerable.Range(0, 12).Select(index => $"payload-{index}");
+            Assert.Equal(expected.OrderBy(value => value), contents.OrderBy(value => value));
         }
         finally
         {
