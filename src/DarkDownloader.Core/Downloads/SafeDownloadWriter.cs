@@ -187,7 +187,7 @@ public sealed class SafeDownloadWriter
         }
         catch
         {
-            TryDelete(candidate.Value.Path);
+            TryDelete(candidate.Path);
             throw;
         }
     }
