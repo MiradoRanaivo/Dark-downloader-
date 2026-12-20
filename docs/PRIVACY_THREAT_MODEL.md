@@ -1,6 +1,6 @@
 # Étape 0 — Cadrage confidentialité et modèle de menace
 
-**Statut : BROUILLON — décisions 1 à 3 approuvées ; décisions 4 à 6 et cadrage général en attente**  
+**Statut : BROUILLON — décisions 1 à 4 approuvées ; décisions 5 et 6 et cadrage général en attente**  
 **Branche :** `feature/cross-platform-core`  
 **Périmètre :** v1 Windows et Linux, téléchargements HTTP(S), Tor externe en mode strict. Tor géré et kill switch système hors v1.
 
@@ -103,7 +103,9 @@ Les partiels et métadonnées ne doivent pas être placés dans le dossier des f
 **Décision :** autoriser `http://` uniquement pour les destinations `.onion` en mode Tor Strict ; les destinations publiques restent HTTPS-only. Bloquer les redirections entre une adresse `.onion` et un domaine public dans les deux sens. Utiliser HTTPS lorsqu'un service onion le propose. **Limite à retenir :** HTTP vers un service onion ne fournit pas de chiffrement TLS de bout en bout au niveau applicatif ; la protection repose alors sur le protocole Tor et ne remplace pas les garanties supplémentaires de TLS.
 
 ### Décision 4 — Nouvelles tentatives automatiques
-**Proposition :** maximum 3 tentatives après l'échec initial, uniquement pour les erreurs transitoires (coupure, timeout, 5xx sélectionnés). Délais : 1 s, 2 s, 4 s. Pas de retry pour refus de sécurité, source non approuvée, réponse incohérente, certificat TLS invalide, fichier distant modifié ou annulation utilisateur. Chaque tentative réapplique les règles réseau et d'approbation.
+<approved>**APPROUVÉE PAR L'UTILISATEUR** — jusqu'à 3 nouvelles tentatives pour les erreurs transitoires, avec délais de 1 s, 2 s et 4 s ; aucune nouvelle tentative pour les erreurs de sécurité ou annulation.</approved>
+
+**Décision :** maximum 3 tentatives après l'échec initial, uniquement pour les erreurs transitoires (coupure, timeout, 5xx sélectionnés). Délais : 1 s, 2 s, 4 s. Pas de nouvelle tentative pour refus de sécurité, source non approuvée, réponse incohérente, certificat TLS invalide, fichier distant modifié ou annulation utilisateur. Chaque tentative réapplique les règles réseau et d'approbation.
 
 ### Décision 5 — Historique
 **Proposition :** désactivé par défaut. Si l'utilisateur l'active, ne conserver que nom final, hôte, date, taille et SHA-256. Jamais d'URL complète, paramètres, fragments, cookies ou en-têtes d'authentification. Suppression manuelle disponible.
@@ -120,7 +122,7 @@ Les partiels et métadonnées ne doivent pas être placés dans le dossier des f
 - [x] Décision 1 : reprise limitée à la session en cours (approuvée).
 - [x] Décision 2 : conserver les partiels fiables pendant la session, supprimer à l'annulation explicite ou à la fermeture (approuvée).
 - [x] Décision 3 : HTTP uniquement vers `.onion` en Tor Strict, public HTTPS-only, redirections mixtes bloquées (approuvée).
-- [ ] Décision 4 approuvée ou modifiée.
+- [x] Décision 4 : jusqu'à 3 nouvelles tentatives pour erreurs transitoires, délais 1/2/4 s, exclusions de sécurité (approuvée).
 - [ ] Décision 5 approuvée ou modifiée.
 - [ ] Décision 6 approuvée ou modifiée.
 
