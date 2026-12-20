@@ -40,7 +40,10 @@ public sealed class DownloadEngine
         _maximumRedirects = maximumRedirects;
     }
 
-    public async Task<StoredDownload> DownloadAsync(Guid requestId, CancellationToken cancellationToken = default)
+    public async Task<StoredDownload> DownloadAsync(
+        Guid requestId,
+        CancellationToken cancellationToken = default,
+        IProgress<DownloadProgress>? progress = null)
     {
         var request = _queue.BeginDownload(requestId, _approvedSources);
         try
@@ -69,16 +72,25 @@ public sealed class DownloadEngine
                 if (response.StatusCode != HttpStatusCode.OK)
                     throw new HttpRequestException($"The server returned HTTP {(int)response.StatusCode}.");
 
-                if (TryGetContentLength(response.Headers, out var contentLength) && contentLength > _maximumBytes)
+                long? contentLength = TryGetContentLength(response.Headers, out var length)
+                    ? length : null;
+                if (contentLength > _maximumBytes)
                     throw new InvalidDataException("Response Content-Length exceeds the configured download limit.");
 
                 var fileName = GetSuggestedFileName(response.Headers, current.Uri);
                 _queue.MarkDownloading(requestId);
                 var stored = await _writer.WriteAsync(
-                    response.Content, fileName, _maximumBytes, cancellationToken).ConfigureAwait(false);
+                    response.Content, fileName, _maximumBytes, cancellationToken,
+                    progress, contentLength).ConfigureAwait(false);
                 _queue.Complete(requestId, stored.FileName);
                 return stored;
             }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            try { _queue.Cancel(requestId); }
+            catch (InvalidOperationException) { }
+            throw;
         }
         catch
         {
@@ -87,7 +99,6 @@ public sealed class DownloadEngine
             throw;
         }
     }
-
 
     /// <summary>
     /// Resumes a previously persisted partial transfer. The stored request must
@@ -151,6 +162,12 @@ public sealed class DownloadEngine
                 _queue.Complete(requestId, stored.FileName);
                 return stored;
             }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            try { _queue.Cancel(requestId); }
+            catch (InvalidOperationException) { }
+            throw;
         }
         catch
         {
