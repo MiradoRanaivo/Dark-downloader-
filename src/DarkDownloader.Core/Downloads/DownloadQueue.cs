@@ -79,6 +79,17 @@ public sealed class DownloadQueue
         }
     }
 
+    /// <summary>Marks an active transfer cancelled after its cancellation token is signalled.</summary>
+    public DownloadRequest Cancel(Guid id)
+    {
+        lock (_gate)
+        {
+            var item = GetLocked(id);
+            Require(item.Status is DownloadStatus.Connecting or DownloadStatus.Downloading,
+                "Only an active download can be cancelled.");
+            return Set(item with { Status = DownloadStatus.Cancelled });
+        }
+    }
 
     /// <summary>
     /// Re-authorizes a failed or paused request for an explicit resume attempt.
