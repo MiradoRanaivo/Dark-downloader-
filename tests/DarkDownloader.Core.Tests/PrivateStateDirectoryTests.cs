@@ -68,8 +68,10 @@ public sealed class PrivateStateDirectoryTests
     {
         var path = PrivateStateDirectory.ResolvePath();
         Assert.True(Path.IsPathFullyQualified(path));
-        Assert.EndsWith("DarkDownloader" + Path.DirectorySeparatorChar + "State", path,
-            StringComparison.OrdinalIgnoreCase == OperatingSystem.IsWindows()
-                ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
+        var expectedSuffix = OperatingSystem.IsWindows()
+            ? Path.Combine("DarkDownloader", "State")
+            : Path.Combine(".local", "state", "dark-downloader");
+        Assert.EndsWith(expectedSuffix, path, OperatingSystem.IsWindows()
+            ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
     }
 }
