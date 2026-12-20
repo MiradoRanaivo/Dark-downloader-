@@ -5,8 +5,7 @@ namespace DarkDownloader.Core.Storage;
 /// <summary>
 /// Resolves and hardens the application's private state directory.
 /// Linux directories are restricted to the current user (0700).
-/// Windows ACL hardening is intentionally handled by a separate platform
-/// implementation before this directory is used for sensitive persisted data.
+/// Windows ACL hardening remains a separate platform requirement.
 /// </summary>
 public static class PrivateStateDirectory
 {
@@ -36,22 +35,47 @@ public static class PrivateStateDirectory
     }
 
     /// <summary>
-    /// Creates the directory and applies owner-only permissions on Linux.
-    /// Refuses a final directory component that is a symbolic link.
+    /// Creates the directory one component at a time, rejecting symbolic links
+    /// and reparse points in every existing component of the supplied path.
     /// </summary>
     public static string EnsureCreated(string? path = null)
     {
         var fullPath = Path.GetFullPath(path ?? ResolvePath());
-        Directory.CreateDirectory(fullPath);
+        var root = Path.GetPathRoot(fullPath)
+            ?? throw new ArgumentException("The state directory path has no root.", nameof(path));
+        var current = root;
 
-        var info = new DirectoryInfo(fullPath);
-        info.Refresh();
-        if (info.LinkTarget is not null)
-            throw new SecurityException("The private state directory must not be a symbolic link.");
+        RejectLinkOrReparsePoint(current);
+        var relative = fullPath[root.Length..];
+        foreach (var component in relative.Split(
+                     new[] { Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar },
+                     StringSplitOptions.RemoveEmptyEntries))
+        {
+            current = Path.Combine(current, component);
+            if (!Directory.Exists(current) && !File.Exists(current))
+                Directory.CreateDirectory(current);
+
+            RejectLinkOrReparsePoint(current);
+            if (!Directory.Exists(current))
+                throw new IOException("A component of the private state path is not a directory.");
+        }
 
         if (OperatingSystem.IsLinux())
-            File.SetUnixFileMode(fullPath, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            File.SetUnixFileMode(fullPath,
+                UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
 
         return fullPath;
+    }
+
+    private static void RejectLinkOrReparsePoint(string path)
+    {
+        FileSystemInfo info = Directory.Exists(path)
+            ? new DirectoryInfo(path)
+            : new FileInfo(path);
+        info.Refresh();
+
+        if (info.LinkTarget is not null ||
+            (info.Exists && (info.Attributes & FileAttributes.ReparsePoint) != 0))
+            throw new SecurityException("The private state path must not contain symbolic links or reparse points.");
     }
 }
