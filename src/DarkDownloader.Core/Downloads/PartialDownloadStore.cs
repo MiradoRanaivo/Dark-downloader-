@@ -61,6 +61,8 @@ public sealed class PartialDownloadStore
         ArgumentNullException.ThrowIfNull(validator);
         if (totalBytes <= 0) throw new ArgumentOutOfRangeException(nameof(totalBytes));
 
+        await using var requestLock = await AcquireRequestLockAsync(requestId, cancellationToken).ConfigureAwait(false);
+
         var safeHost = host.Trim().ToLowerInvariant();
         if (safeHost.Contains('/') || safeHost.Contains('\\') || safeHost.Contains('@') ||
             safeHost.Contains('?') || safeHost.Contains('#'))
@@ -101,6 +103,7 @@ public sealed class PartialDownloadStore
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(state);
+        await using var requestLock = await AcquireRequestLockAsync(state.RequestId, cancellationToken).ConfigureAwait(false);
         ArgumentNullException.ThrowIfNull(range);
         ArgumentNullException.ThrowIfNull(responseContent);
         if (!responseContent.CanRead) throw new ArgumentException("Response stream must be readable.", nameof(responseContent));
@@ -109,6 +112,11 @@ public sealed class PartialDownloadStore
             throw new InvalidDataException("Validated range does not match the stored partial state.");
         if (range.Length > maximumBytes - state.BytesReceived)
             throw new InvalidDataException("Partial download exceeds the configured size limit.");
+
+        var diskState = await LoadCoreAsync(state.RequestId, cancellationToken).ConfigureAwait(false)
+            ?? throw new InvalidDataException("Partial download state no longer exists.");
+        if (diskState != state)
+            throw new InvalidDataException("Partial download state is stale; reload it before appending.");
 
         var partPath = GetPartialPath(state.RequestId);
         EnsureNotSymbolicLink(partPath);
@@ -168,6 +176,12 @@ public sealed class PartialDownloadStore
 
     public async Task<PartialDownloadState?> LoadAsync(Guid requestId, CancellationToken cancellationToken = default)
     {
+        await using var requestLock = await AcquireRequestLockAsync(requestId, cancellationToken).ConfigureAwait(false);
+        return await LoadCoreAsync(requestId, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<PartialDownloadState?> LoadCoreAsync(Guid requestId, CancellationToken cancellationToken)
+    {
         var metadataPath = GetMetadataPath(requestId);
         var partPath = GetPartialPath(requestId);
         if (!File.Exists(metadataPath) || !File.Exists(partPath)) return null;
@@ -189,8 +203,51 @@ public sealed class PartialDownloadStore
 
     public void Delete(Guid requestId)
     {
+        using var requestLock = AcquireRequestLock(requestId);
         TryDelete(GetPartialPath(requestId));
         TryDelete(GetMetadataPath(requestId));
+    }
+
+    private string GetLockPath(Guid requestId) =>
+        Path.Combine(_root, $".darkdl-{requestId:N}.lock");
+
+    private async Task<FileStream> AcquireRequestLockAsync(Guid requestId, CancellationToken cancellationToken)
+    {
+        var path = GetLockPath(requestId);
+        while (true)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            try
+            {
+                var stream = new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite,
+                    FileShare.None, 1, FileOptions.Asynchronous);
+                SetPrivateFilePermissions(path);
+                return stream;
+            }
+            catch (IOException)
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(50), cancellationToken).ConfigureAwait(false);
+            }
+        }
+    }
+
+    private FileStream AcquireRequestLock(Guid requestId)
+    {
+        var path = GetLockPath(requestId);
+        while (true)
+        {
+            try
+            {
+                var stream = new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite,
+                    FileShare.None, 1, FileOptions.None);
+                SetPrivateFilePermissions(path);
+                return stream;
+            }
+            catch (IOException)
+            {
+                Thread.Sleep(50);
+            }
+        }
     }
 
     private async Task SaveMetadataAsync(PartialDownloadState state, CancellationToken cancellationToken)
