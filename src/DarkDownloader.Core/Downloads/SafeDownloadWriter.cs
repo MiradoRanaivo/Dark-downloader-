@@ -174,27 +174,22 @@ public sealed class SafeDownloadWriter
 
     private (string Name, string Path) PublishWithoutOverwrite(string temporaryPath, string safeName)
     {
-        for (var attempt = 0; attempt < 10_000; attempt++)
+        var candidate = TryReserveFinalPath(safeName)
+            ?? throw new IOException("Could not reserve a unique destination filename.");
+
+        try
         {
-            var candidate = TryReserveFinalPath(safeName);
-            if (candidate is null) continue;
-
-            try
-            {
-                // The destination was atomically created by this writer as a
-                // reservation. Replacing only that reservation avoids the
-                // check-then-move race between concurrent publishers.
-                File.Move(temporaryPath, candidate.Value.Path, overwrite: true);
-                return candidate.Value;
-            }
-            catch
-            {
-                TryDelete(candidate.Value.Path);
-                throw;
-            }
+            // The destination was atomically created by this writer as a
+            // reservation. Replacing only that reservation avoids the
+            // check-then-move race between concurrent publishers.
+            File.Move(temporaryPath, candidate.Value.Path, overwrite: true);
+            return candidate.Value;
         }
-
-        throw new IOException("Could not publish the download under a unique filename.");
+        catch
+        {
+            TryDelete(candidate.Value.Path);
+            throw;
+        }
     }
 
     private (string Name, string Path)? TryReserveFinalPath(string safeName)
