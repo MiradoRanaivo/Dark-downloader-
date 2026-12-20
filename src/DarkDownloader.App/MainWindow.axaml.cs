@@ -17,12 +17,20 @@ public sealed class QueueRow
 public partial class MainWindow : Window
 {
     private readonly DownloadQueue _queue = new();
+    private readonly ApprovedHostRegistry _approvals = new();
+    private readonly DownloadRuntime _runtime;
     private readonly ObservableCollection<QueueRow> _rows = new();
 
     public MainWindow()
     {
         InitializeComponent();
+        var destination = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
+            "Dark Downloader");
+        _runtime = DownloadRuntime.CreateDirect(_queue, _approvals, destination,
+            maximumBytes: 10L * 1024 * 1024 * 1024);
         QueueList.ItemsSource = _rows;
+        Closed += (_, _) => _runtime.Dispose();
     }
 
     private void OnAddClicked(object? sender, RoutedEventArgs e)
@@ -40,12 +48,15 @@ public partial class MainWindow : Window
             _rows.Insert(0, ToRow(item));
             QueueCount.Text = $"{_rows.Count} item(s)";
             UrlBox.Text = "";
-            StatusText.Text = "URL validated and queued. Select it to approve or deny this exact hostname.";
+            StatusText.Text = item.IsOnion
+                ? "Onion source queued. Tor is not yet wired to this UI; Direct download is unavailable."
+                : "URL validated and queued. Approve its exact hostname before downloading.";
         }
         catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
         {
             StatusText.Text = $"URL rejected: {ex.Message}";
         }
+        UpdateSelectionButtons();
     }
 
     private void OnSelectionChanged(object? sender, SelectionChangedEventArgs e) =>
@@ -54,10 +65,18 @@ public partial class MainWindow : Window
     private void UpdateSelectionButtons()
     {
         var selected = QueueList.SelectedItem as QueueRow;
-        var canDecide = selected is not null &&
-            _queue.Get(selected.Id).Status == DownloadStatus.Pending;
-        ApproveButton.IsEnabled = canDecide;
-        DenyButton.IsEnabled = canDecide;
+        if (selected is null)
+        {
+            ApproveButton.IsEnabled = false;
+            DenyButton.IsEnabled = false;
+            DownloadButton.IsEnabled = false;
+            return;
+        }
+
+        var item = _queue.Get(selected.Id);
+        ApproveButton.IsEnabled = item.Status == DownloadStatus.Pending && !item.IsOnion;
+        DenyButton.IsEnabled = item.Status == DownloadStatus.Pending;
+        DownloadButton.IsEnabled = item.Status == DownloadStatus.Approved && !item.IsOnion;
     }
 
     private void OnApproveClicked(object? sender, RoutedEventArgs e)
@@ -65,9 +84,10 @@ public partial class MainWindow : Window
         if (QueueList.SelectedItem is not QueueRow selected) return;
         try
         {
-            var approved = _queue.Approve(selected.Id, new ExactHostApproval(selected.Host));
+            _approvals.Approve(selected.Host);
+            var approved = _queue.Approve(selected.Id, _approvals);
             ReplaceRow(approved);
-            StatusText.Text = $"Approved exact host: {approved.Host}. No connection has been started.";
+            StatusText.Text = $"Approved exact host: {approved.Host}. Ready for explicit download.";
         }
         catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or KeyNotFoundException)
         {
@@ -92,6 +112,27 @@ public partial class MainWindow : Window
         UpdateSelectionButtons();
     }
 
+    private async void OnDownloadClicked(object? sender, RoutedEventArgs e)
+    {
+        if (QueueList.SelectedItem is not QueueRow selected) return;
+        DownloadButton.IsEnabled = false;
+        ApproveButton.IsEnabled = false;
+        DenyButton.IsEnabled = false;
+        StatusText.Text = $"Connecting to {selected.Host} using Direct HTTPS…";
+        try
+        {
+            var stored = await _runtime.Engine.DownloadAsync(selected.Id);
+            ReplaceRow(_queue.Get(selected.Id));
+            StatusText.Text = $"Completed: {stored.FileName} · {stored.BytesWritten:N0} bytes · SHA-256 {stored.Sha256}";
+        }
+        catch (Exception ex)
+        {
+            ReplaceRow(_queue.Get(selected.Id));
+            StatusText.Text = $"Download failed: {ex.Message}";
+        }
+        UpdateSelectionButtons();
+    }
+
     private void ReplaceRow(DownloadRequest item)
     {
         var index = -1;
@@ -106,12 +147,6 @@ public partial class MainWindow : Window
         Host = item.Host,
         Status = item.Status.ToString(),
         FileName = item.FileName ?? "Awaiting source approval",
-        RouteLabel = item.IsOnion ? "Tor required" : "Route not selected"
+        RouteLabel = item.IsOnion ? "Tor not configured" : "Direct HTTPS"
     };
-
-    private sealed class ExactHostApproval(string host) : ISourceApproval
-    {
-        public bool Contains(string normalizedHost) =>
-            string.Equals(host, normalizedHost, StringComparison.OrdinalIgnoreCase);
-    }
 }
