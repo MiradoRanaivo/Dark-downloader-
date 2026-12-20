@@ -7,6 +7,47 @@ namespace DarkDownloader.Core.Tests;
 public sealed class PartialDownloadStoreTests
 {
     [Fact]
+    public async Task CreatesPartialAndMetadataFilesWithOwnerOnlyPermissionsOnLinux()
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        var root = Path.Combine(Path.GetTempPath(), "darkdl-partial", Guid.NewGuid().ToString("N"));
+        var id = Guid.NewGuid();
+        try
+        {
+            var store = new PartialDownloadStore(root);
+            await store.CreateAsync(id, "media.example", "archive.bin", 6, new ResumeValidator("ETag", "\"revision-1\""));
+            var expected = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+            Assert.Equal(expected, File.GetUnixFileMode(store.GetPartialPath(id)));
+            Assert.Equal(expected, File.GetUnixFileMode(store.GetMetadataPath(id)));
+            Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute, File.GetUnixFileMode(root));
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [Fact]
+    public async Task RejectsSymbolicLinkForPartialData()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var root = Path.Combine(Path.GetTempPath(), "darkdl-partial", Guid.NewGuid().ToString("N"));
+        var target = Path.Combine(Path.GetTempPath(), "darkdl-target-" + Guid.NewGuid().ToString("N"));
+        var id = Guid.NewGuid();
+        try
+        {
+            var store = new PartialDownloadStore(root);
+            await store.CreateAsync(id, "media.example", "archive.bin", 6, new ResumeValidator("ETag", "\"revision-1\""));
+            File.Delete(store.GetPartialPath(id));
+            await File.WriteAllBytesAsync(target, Array.Empty<byte>());
+            File.CreateSymbolicLink(store.GetPartialPath(id), target);
+            await Assert.ThrowsAsync<System.Security.SecurityException>(() => store.LoadAsync(id));
+        }
+        finally
+        {
+            if (Directory.Exists(root)) Directory.Delete(root, true);
+            if (File.Exists(target)) File.Delete(target);
+        }
+    }
+
+    [Fact]
     public async Task PersistsOnlyMinimalMetadataAndAppendsValidatedBytes()
     {
         var root = Path.Combine(Path.GetTempPath(), "darkdl-partial", Guid.NewGuid().ToString("N"));
