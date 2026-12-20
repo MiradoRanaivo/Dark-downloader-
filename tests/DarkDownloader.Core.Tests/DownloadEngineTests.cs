@@ -153,6 +153,44 @@ public sealed class DownloadEngineTests
     }
 
     [Fact]
+    public async Task RetriesPublicationWhenPartialAlreadyContainsAllBytes()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "darkdl-resume", Guid.NewGuid().ToString("N"));
+        var partialRoot = Path.Combine(Path.GetTempPath(), "darkdl-resume-state", Guid.NewGuid().ToString("N"));
+        try
+        {
+            var queue = new DownloadQueue();
+            var request = queue.Submit("https://media.example/files/archive.bin");
+            var allow = new AllowList("media.example");
+            queue.Approve(request.Id, allow);
+
+            var partialStore = new PartialDownloadStore(partialRoot);
+            var state = await partialStore.CreateAsync(request.Id, "media.example", "archive.bin", 6,
+                new ResumeValidator("ETag", "\"revision-1\""));
+            await partialStore.AppendValidatedAsync(state, new ValidatedContentRange(0, 5, 6),
+                new MemoryStream(Encoding.UTF8.GetBytes("abcdef")), 100);
+
+            var transport = new FakeTransport();
+            var engine = new DownloadEngine(queue, allow, transport,
+                NetworkRoutePolicy.TorStrict(TorProviderMode.External),
+                new SafeDownloadWriter(root), 100);
+
+            var stored = await engine.ResumeAsync(request.Id, partialStore);
+
+            Assert.Equal("abcdef", await File.ReadAllTextAsync(stored.FullPath));
+            Assert.Equal(6, stored.BytesWritten);
+            Assert.Equal(DownloadStatus.Completed, queue.Get(request.Id).Status);
+            Assert.Null(await partialStore.LoadAsync(request.Id));
+            Assert.Equal(0, transport.Calls);
+        }
+        finally
+        {
+            if (Directory.Exists(root)) Directory.Delete(root, true);
+            if (Directory.Exists(partialRoot)) Directory.Delete(partialRoot, true);
+        }
+    }
+
+    [Fact]
     public async Task ResumeRejectsChangedValidatorWithoutAppendingBytes()
     {
         var root = Path.Combine(Path.GetTempPath(), "darkdl-resume", Guid.NewGuid().ToString("N"));
