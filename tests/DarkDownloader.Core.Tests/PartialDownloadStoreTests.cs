@@ -38,7 +38,7 @@ public sealed class PartialDownloadStoreTests
         {
             var store = new PartialDownloadStore(root);
             await store.CreateAsync(id, "media.example", "archive.bin", 6,
-                new ResumeValidator("ETag", "\\"revision-1\\""));
+                new ResumeValidator("ETag", "\"revision-1\""));
             var expected = UnixFileMode.UserRead | UnixFileMode.UserWrite;
             Assert.Equal(expected, File.GetUnixFileMode(store.GetPartialPath(id)));
             Assert.Equal(expected, File.GetUnixFileMode(store.GetMetadataPath(id)));
@@ -58,7 +58,7 @@ public sealed class PartialDownloadStoreTests
         {
             var store = new PartialDownloadStore(root);
             await store.CreateAsync(id, "media.example", "archive.bin", 6,
-                new ResumeValidator("ETag", "\\"revision-1\\""));
+                new ResumeValidator("ETag", "\"revision-1\""));
             File.Delete(store.GetPartialPath(id));
             await File.WriteAllBytesAsync(target, Array.Empty<byte>());
             File.CreateSymbolicLink(store.GetPartialPath(id), target);
