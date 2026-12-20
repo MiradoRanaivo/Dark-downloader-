@@ -101,7 +101,7 @@ public sealed class DownloadQueue
         lock (_gate)
         {
             var item = GetLocked(id);
-            Require(item.Status is DownloadStatus.Approved or DownloadStatus.Failed or DownloadStatus.Paused,
+            Require(item.Status is DownloadStatus.Approved or DownloadStatus.Failed or DownloadStatus.Paused or DownloadStatus.Cancelled,
                 "Only an approved, failed or paused request can be resumed.");
             Require(sources.Contains(item.Host), "The source is no longer approved.");
             return Set(item with { Status = DownloadStatus.Approved });
