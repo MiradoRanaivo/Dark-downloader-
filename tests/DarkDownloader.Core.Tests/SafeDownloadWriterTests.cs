@@ -99,6 +99,23 @@ public sealed class SafeDownloadWriterTests
         Assert.Equal(expected, SafeDownloadWriter.SanitizeFileName(input));
     }
 
+    [Fact]
+    public async Task PublishedDownloadIsOwnerOnlyOnLinux()
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        var root = Path.Combine(Path.GetTempPath(), "darkdl-tests", Guid.NewGuid().ToString("N"));
+        try
+        {
+            await using var input = new MemoryStream(new byte[] { 1, 2, 3 });
+            var result = await new SafeDownloadWriter(root).WriteAsync(input, "private.bin", 100);
+            Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(result.FullPath));
+        }
+        finally
+        {
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
+    }
+
     private sealed class InlineProgress<T>(Action<T> report) : IProgress<T>
     {
         public void Report(T value) => report(value);
