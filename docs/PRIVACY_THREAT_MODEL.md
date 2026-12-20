@@ -1,6 +1,6 @@
 # Étape 0 — Cadrage confidentialité et modèle de menace
 
-**Statut : BROUILLON — décisions 1 à 5 approuvées ; décision 6 et cadrage général en attente**  
+**Statut : BROUILLON — décisions 1 à 6 approuvées ; validation finale du cadrage général en attente**  
 **Branche :** `feature/cross-platform-core`  
 **Périmètre :** v1 Windows et Linux, téléchargements HTTP(S), Tor externe en mode strict. Tor géré et kill switch système hors v1.
 
@@ -113,9 +113,13 @@ Les partiels et métadonnées ne doivent pas être placés dans le dossier des f
 **Décision :** historique désactivé par défaut. Si l'utilisateur l'active, ne conserver que le nom final, l'hôte, la date, la taille et le SHA-256. Ne jamais enregistrer l'URL complète, les paramètres, les fragments, les cookies ou les en-têtes d'authentification. Suppression manuelle disponible.
 
 ### Décision 6 — Périmètre v1
-**Proposition :**
-- inclus : Windows, Linux, Direct HTTPS, Tor externe SOCKS5 en mode strict, fichiers de tout type comme données inertes, reprise dans la session, paramètres locaux minimaux ;
-- reporté : Tor géré, kill switch pare-feu, macOS, reprise après redémarrage, historique activé par défaut.
+<approved>**APPROUVÉE PAR L'UTILISATEUR** — périmètre v1 incluant Windows, Linux, Direct HTTPS, Tor externe SOCKS5 en mode strict, tous types de fichiers inertes, reprise pendant la session, paramètres locaux minimaux et extension navigateur pour transmettre les téléchargements à l'application.</approved>
+
+**Décision :**
+- inclus : Windows, Linux, Direct HTTPS, Tor externe SOCKS5 en mode strict, fichiers de tout type comme données inertes, reprise dans la session, paramètres locaux minimaux et extension navigateur pour Firefox et Chrome permettant d'envoyer un lien à Dark Downloader ;
+- reporté : Tor géré directement par l'application, kill switch pare-feu, macOS, reprise après redémarrage, historique activé par défaut.
+
+**Exigences de sécurité pour l'extension :** communication locale authentifiée entre l'extension et l'application, autorisation explicite de l'utilisateur avant transmission, aucune conservation inutile des URL ou identifiants, et vérification par l'application de la destination, du protocole et du mode réseau avant le téléchargement.
 
 ## 6. Conditions d'approbation
 
@@ -126,6 +130,6 @@ Les partiels et métadonnées ne doivent pas être placés dans le dossier des f
 - [x] Décision 3 : HTTP uniquement vers `.onion` en Tor Strict, public HTTPS-only, redirections mixtes bloquées (approuvée).
 - [x] Décision 4 : jusqu'à 3 nouvelles tentatives pour erreurs transitoires, délais 1/2/4 s, exclusions de sécurité (approuvée).
 - [x] Décision 5 : historique désactivé par défaut, métadonnées minimales uniquement, suppression manuelle (approuvée).
-- [ ] Décision 6 approuvée ou modifiée.
+- [x] Décision 6 : périmètre v1 Windows/Linux, Direct HTTPS, Tor externe SOCKS5 strict, reprise de session, fichiers inertes, paramètres minimaux et extension Firefox/Chrome (approuvée).
 
 **Aucune étape de reprise automatique ne doit commencer tant que ces éléments ne sont pas approuvés.**
