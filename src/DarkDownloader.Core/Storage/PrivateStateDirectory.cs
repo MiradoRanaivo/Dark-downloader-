@@ -1,4 +1,6 @@
 using System.Security;
+using System.Security.AccessControl;
+using System.Security.Principal;
 
 namespace DarkDownloader.Core.Storage;
 
@@ -61,10 +63,35 @@ public static class PrivateStateDirectory
         }
 
         if (OperatingSystem.IsLinux())
+        {
             File.SetUnixFileMode(fullPath,
                 UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+        else if (OperatingSystem.IsWindows())
+        {
+            ApplyWindowsAcl(fullPath);
+        }
 
         return fullPath;
+    }
+
+    private static void ApplyWindowsAcl(string path)
+    {
+        using var identity = WindowsIdentity.GetCurrent();
+        var userSid = identity.User
+            ?? throw new SecurityException("The current Windows user SID is unavailable.");
+        var systemSid = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
+
+        var security = new DirectorySecurity();
+        security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
+        security.SetOwner(userSid);
+        var inheritance = InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit;
+        security.AddAccessRule(new FileSystemAccessRule(userSid, FileSystemRights.FullControl,
+            inheritance, PropagationFlags.None, AccessControlType.Allow));
+        security.AddAccessRule(new FileSystemAccessRule(systemSid, FileSystemRights.FullControl,
+            inheritance, PropagationFlags.None, AccessControlType.Allow));
+
+        new DirectoryInfo(path).SetAccessControl(security);
     }
 
     private static void RejectLinkOrReparsePoint(string path)
