@@ -28,11 +28,15 @@ public sealed class SafeDownloadWriter
         Stream source,
         string suggestedFileName,
         long maximumBytes,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        IProgress<DownloadProgress>? progress = null,
+        long? totalBytes = null)
     {
         ArgumentNullException.ThrowIfNull(source);
         if (!source.CanRead) throw new ArgumentException("Source stream must be readable.", nameof(source));
         if (maximumBytes <= 0) throw new ArgumentOutOfRangeException(nameof(maximumBytes));
+        if (totalBytes is < 0 || totalBytes > maximumBytes)
+            throw new ArgumentOutOfRangeException(nameof(totalBytes));
 
         var safeName = SanitizeFileName(suggestedFileName);
         var temporaryPath = Path.Combine(_rootDirectory, $".darkdl-{Guid.NewGuid():N}.part");
@@ -58,6 +62,7 @@ public sealed class SafeDownloadWriter
                     await destination.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
                     hash.AppendData(buffer, 0, read);
                     total += read;
+                    progress?.Report(new DownloadProgress(total, totalBytes));
                 }
 
                 await destination.FlushAsync(cancellationToken).ConfigureAwait(false);
@@ -74,7 +79,6 @@ public sealed class SafeDownloadWriter
             throw;
         }
     }
-
 
     /// <summary>
     /// Publishes a completed partial file into the destination directory. The
