@@ -64,6 +64,31 @@ public sealed class PrivateStateDirectoryTests
     }
 
     [Fact]
+    public void EnsureCreatedRejectsIntermediateDirectorySymlink()
+    {
+        if (OperatingSystem.IsWindows()) return;
+
+        var parent = Path.Combine(Path.GetTempPath(), "darkdl-state", Guid.NewGuid().ToString("N"));
+        var target = Path.Combine(parent, "target");
+        var link = Path.Combine(parent, "linked-parent");
+        Directory.CreateDirectory(parent);
+        Directory.CreateDirectory(target);
+        try
+        {
+            Directory.CreateSymbolicLink(link, target);
+            var requested = Path.Combine(link, "state");
+            Assert.Throws<SecurityException>(() => PrivateStateDirectory.EnsureCreated(requested));
+            Assert.False(Directory.Exists(Path.Combine(target, "state")));
+        }
+        finally
+        {
+            if (Directory.Exists(link)) Directory.Delete(link);
+            if (Directory.Exists(target)) Directory.Delete(target);
+            if (Directory.Exists(parent)) Directory.Delete(parent);
+        }
+    }
+
+    [Fact]
     public void ResolvePathUsesPlatformPrivateStateLocation()
     {
         var path = PrivateStateDirectory.ResolvePath();
