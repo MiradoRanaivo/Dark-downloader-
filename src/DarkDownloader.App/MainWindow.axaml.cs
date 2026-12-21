@@ -72,7 +72,9 @@ public partial class MainWindow : Window
         DenyButton.IsEnabled = !isBusy && selected is not null && status == DownloadStatus.Pending;
         DownloadButton.IsEnabled = !isBusy && selected is not null && status == DownloadStatus.Approved &&
             !_queue.Get(selected.Id).IsOnion;
-        ResumeButton.IsEnabled = !isBusy && selected is not null && status == DownloadStatus.Paused;
+        ResumeButton.IsEnabled = !isBusy && selected is not null &&
+            status is (DownloadStatus.Paused or DownloadStatus.Failed) &&
+            _runtime.PartialStore.HasPartial(selected.Id);
         PauseButton.IsEnabled = isBusy;
         CancelButton.IsEnabled = isBusy;
         AddButton.IsEnabled = !isBusy;
