@@ -335,6 +335,33 @@ public sealed class DownloadEngineTests
     }
 
     [Fact]
+    public async Task AllowsThreeRetriesAfterInitialTransientFailure()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "darkdl-engine", Guid.NewGuid().ToString("N"));
+        try
+        {
+            var queue = new DownloadQueue();
+            var request = queue.Submit("https://media.example/files/retry-limit.bin");
+            var allow = new AllowList("media.example");
+            queue.Approve(request.Id, allow);
+            var transport = new FakeTransport(
+                Response(HttpStatusCode.ServiceUnavailable, request.Source, "", ("Retry-After", "0")),
+                Response(HttpStatusCode.ServiceUnavailable, request.Source, "", ("Retry-After", "0")),
+                Response(HttpStatusCode.ServiceUnavailable, request.Source, "", ("Retry-After", "0")),
+                Response(HttpStatusCode.OK, request.Source, "ok", ("Content-Length", "2")));
+            var engine = new DownloadEngine(queue, allow, transport, NetworkRoutePolicy.Direct(),
+                new SafeDownloadWriter(root), 100);
+
+            var stored = await engine.DownloadAsync(request.Id);
+
+            Assert.Equal("ok", await File.ReadAllTextAsync(stored.FullPath));
+            Assert.Equal(4, transport.Calls);
+            Assert.Equal(DownloadStatus.Completed, queue.Get(request.Id).Status);
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [Fact]
     public async Task DoesNotRetryPermanentClientError()
     {
         var root = Path.Combine(Path.GetTempPath(), "darkdl-engine", Guid.NewGuid().ToString("N"));
