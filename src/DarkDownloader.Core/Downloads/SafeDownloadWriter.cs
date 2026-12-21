@@ -188,21 +188,46 @@ public sealed class SafeDownloadWriter
                     ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
                 throw new IOException("Resolved destination escaped the selected directory.");
 
+            // A sidecar reservation serializes publishers for this exact name.
+            // The final file itself is still created by an atomic no-overwrite
+            // move, so no partially copied file can appear as a completed download.
+            var reservationName = Convert.ToHexString(
+                SHA256.HashData(Encoding.UTF8.GetBytes(candidate))).ToLowerInvariant();
+            var reservationPath = Path.Combine(_rootDirectory, $".darkdl-reserve-{reservationName}");
+            FileStream reservation;
             try
             {
-                // The same-directory move is atomic and does not overwrite an
-                // existing destination. A competing publisher simply wins this
-                // candidate and this writer advances to the next suffix.
-                File.Move(temporaryPath, fullPath, overwrite: false);
-                return (candidate, fullPath);
+                reservation = new FileStream(reservationPath, FileMode.CreateNew,
+                    FileAccess.Write, FileShare.None, 1, FileOptions.None);
+                SetPrivateFilePermissions(reservationPath);
             }
-            catch (IOException) when (File.Exists(fullPath) || Directory.Exists(fullPath))
+            catch (IOException) when (File.Exists(reservationPath))
             {
-                // Another download already published this name.
+                continue;
             }
-            catch (UnauthorizedAccessException) when (File.Exists(fullPath) || Directory.Exists(fullPath))
+
+            using (reservation)
             {
-                // Windows may report an access error for a concurrent collision.
+                try
+                {
+                    if (File.Exists(fullPath) || Directory.Exists(fullPath))
+                        continue;
+
+                    File.Move(temporaryPath, fullPath, overwrite: false);
+                    return (candidate, fullPath);
+                }
+                catch (IOException) when (File.Exists(fullPath) || Directory.Exists(fullPath))
+                {
+                    // A file outside this process may have claimed the name.
+                }
+                catch (UnauthorizedAccessException) when (File.Exists(fullPath) || Directory.Exists(fullPath))
+                {
+                    // Windows may report an access error for a concurrent collision.
+                }
+                finally
+                {
+                    TryDelete(reservationPath);
+                }
             }
         }
 
