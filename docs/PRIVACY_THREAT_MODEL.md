@@ -137,3 +137,16 @@ Le rapport détaillé est disponible dans `docs/STEP0_TECHNICAL_AUDIT.md`. L'aud
 - [x] Décision 6 : périmètre v1 Windows/Linux, Direct HTTPS, Tor externe SOCKS5 strict, reprise de session, fichiers inertes, paramètres minimaux et extension Firefox/Chrome (approuvée).
 
 **Le cadrage de l'étape 0 est approuvé. Les écarts techniques documentés dans `docs/STEP0_TECHNICAL_AUDIT.md` restent des exigences obligatoires de réalisation et de validation avant la v1.**
+
+
+## Mise à jour d'implémentation — 21 décembre 2026
+
+Les décisions approuvées restent inchangées. L'état du code a évolué depuis l'inventaire initial :
+
+- Les fichiers partiels et leurs métadonnées sont désormais stockés dans un dossier de session privé et unique. Les partiels ne sont pas repris après redémarrage.
+- Pause conserve uniquement les points de reprise validés pendant la session. Annuler supprime immédiatement le fichier partiel et ses métadonnées ; fermer l'application supprime le dossier de session lors d'une fermeture normale.
+- Une interruption réseau conserve les derniers octets dont les données et métadonnées ont été validées ensemble. Une réponse HTTP 206 incohérente ou trop longue ne peut pas faire publier le fichier comme complet.
+- La reprise réévalue l'approbation exacte de l'hôte et valide le validateur HTTP, le Content-Range et la taille avant publication.
+- Le nettoyage au démarrage cible uniquement les dossiers de session reconnus avec marqueur ; les dossiers non reconnus sont ignorés.
+
+Les limites de sécurité du système de fichiers, l'intégration réelle à Tor et les tests de fuite réseau restent à valider séparément. Les builds CI réussis ne constituent pas une certification de sécurité.
