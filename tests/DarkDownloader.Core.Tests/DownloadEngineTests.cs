@@ -297,7 +297,7 @@ public sealed class DownloadEngineTests
 
             await Assert.ThrowsAsync<InvalidDataException>(() => engine.ResumeAsync(request.Id, partialStore));
 
-            Assert.Equal("abc", Encoding.UTF8.GetString(await File.ReadAllBytesAsync(partialStore.GetPartialPath(request.Id))));
+            Assert.False(partialStore.HasPartial(request.Id));
             Assert.Equal(DownloadStatus.Failed, queue.Get(request.Id).Status);
         }
         finally
