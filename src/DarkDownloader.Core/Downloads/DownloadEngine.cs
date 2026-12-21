@@ -111,12 +111,13 @@ public sealed class DownloadEngine
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            try
-            {
-                var partial = await _partialStore.LoadAsync(requestId, CancellationToken.None).ConfigureAwait(false);
-                if (partial is { BytesReceived: 0 }) _partialStore.Delete(requestId);
-            }
-            catch (Exception) { /* Preserve cancellation; partial-state validation can be retried separately. */ }
+            // Pause marks the queue item before signalling cancellation and keeps
+            // only validated checkpoints. Explicit cancellation removes all
+            // partial data immediately, as required by the privacy policy.
+            var paused = false;
+            try { paused = _queue.Get(requestId).Status == DownloadStatus.Paused; }
+            catch (KeyNotFoundException) { }
+            if (!paused) _partialStore.Delete(requestId);
             try { _queue.Cancel(requestId); }
             catch (InvalidOperationException) { }
             throw;
@@ -210,6 +211,10 @@ public sealed class DownloadEngine
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
+            var paused = false;
+            try { paused = _queue.Get(requestId).Status == DownloadStatus.Paused; }
+            catch (KeyNotFoundException) { }
+            if (!paused) partialStore.Delete(requestId);
             try { _queue.Cancel(requestId); }
             catch (InvalidOperationException) { }
             throw;
