@@ -31,7 +31,7 @@ public sealed class SessionDirectoryLease : IDisposable
         {
             var markerPath = Path.Combine(sessionPath, MarkerName);
             var marker = new FileStream(markerPath, FileMode.CreateNew, FileAccess.ReadWrite,
-                FileShare.None, 1, FileOptions.None);
+                FileShare.Delete, 1, FileOptions.None);
             if (OperatingSystem.IsLinux())
                 File.SetUnixFileMode(markerPath, UnixFileMode.UserRead | UnixFileMode.UserWrite);
             return new SessionDirectoryLease(sessionPath, marker);
@@ -70,7 +70,7 @@ public sealed class SessionDirectoryLease : IDisposable
             try
             {
                 using var marker = new FileStream(markerPath, FileMode.Open, FileAccess.ReadWrite,
-                    FileShare.None, 1, FileOptions.None);
+                    FileShare.Delete, 1, FileOptions.None);
 
                 // Delete while holding the exclusive marker. If another
                 // cleanup races, it cannot acquire this marker concurrently.
@@ -81,6 +81,12 @@ public sealed class SessionDirectoryLease : IDisposable
                 }
                 foreach (var directory in Directory.EnumerateDirectories(candidate))
                     Directory.Delete(directory, recursive: true);
+
+                // The marker permits delete sharing but denies competing read/write
+                // opens. Remove it and the directory before releasing this handle,
+                // so a second cleanup cannot acquire the lock in between.
+                File.Delete(markerPath);
+                Directory.Delete(candidate, recursive: false);
             }
             catch (IOException)
             {
@@ -92,14 +98,6 @@ public sealed class SessionDirectoryLease : IDisposable
             {
                 continue;
             }
-
-            try
-            {
-                File.Delete(markerPath);
-                Directory.Delete(candidate, recursive: false);
-            }
-            catch (IOException) { }
-            catch (UnauthorizedAccessException) { }
         }
     }
 
@@ -107,8 +105,15 @@ public sealed class SessionDirectoryLease : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
-        _lock.Dispose();
-        if (Directory.Exists(DirectoryPath))
-            Directory.Delete(DirectoryPath, recursive: true);
+        try
+        {
+            var markerPath = Path.Combine(DirectoryPath, MarkerName);
+            if (File.Exists(markerPath)) File.Delete(markerPath);
+            if (Directory.Exists(DirectoryPath)) Directory.Delete(DirectoryPath, recursive: true);
+        }
+        finally
+        {
+            _lock.Dispose();
+        }
     }
 }
