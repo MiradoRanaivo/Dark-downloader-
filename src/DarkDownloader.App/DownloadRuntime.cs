@@ -4,11 +4,6 @@ using DarkDownloader.Core.Storage;
 
 namespace DarkDownloader.App;
 
-/// <summary>
-/// Explicit Direct HTTPS runtime. The UI and engine receive the same queue
-/// and the same mutable approval registry. Tor remains a separate, explicit
-/// runtime and is not silently substituted for Direct.
-/// </summary>
 public sealed class DownloadRuntime : IDisposable
 {
     private readonly IDisposable _transport;
@@ -18,22 +13,21 @@ public sealed class DownloadRuntime : IDisposable
     public DownloadQueue Queue { get; }
     public DownloadEngine Engine { get; }
     public NetworkRoutePolicy Route { get; }
+    public PartialDownloadStore PartialStore { get; }
 
-    private DownloadRuntime(DownloadQueue queue, DownloadEngine engine,
-        IDisposable transport, NetworkRoutePolicy route, SessionDirectoryLease sessionLease)
+    private DownloadRuntime(DownloadQueue queue, DownloadEngine engine, IDisposable transport,
+        NetworkRoutePolicy route, SessionDirectoryLease sessionLease, PartialDownloadStore partialStore)
     {
         Queue = queue;
         Engine = engine;
         _transport = transport;
         Route = route;
         _sessionLease = sessionLease;
+        PartialStore = partialStore;
     }
 
-    public static DownloadRuntime CreateDirect(
-        DownloadQueue queue,
-        ISourceApproval approvedSources,
-        string destinationDirectory,
-        long maximumBytes)
+    public static DownloadRuntime CreateDirect(DownloadQueue queue, ISourceApproval approvedSources,
+        string destinationDirectory, long maximumBytes)
     {
         ArgumentNullException.ThrowIfNull(queue);
         ArgumentNullException.ThrowIfNull(approvedSources);
@@ -46,7 +40,7 @@ public sealed class DownloadRuntime : IDisposable
         {
             var engine = new DownloadEngine(queue, approvedSources, transport, route,
                 new SafeDownloadWriter(destinationDirectory), maximumBytes, partialStore: partialStore);
-            return new DownloadRuntime(queue, engine, transport, route, sessionLease);
+            return new DownloadRuntime(queue, engine, transport, route, sessionLease, partialStore);
         }
         catch
         {
