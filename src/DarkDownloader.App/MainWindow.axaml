@@ -29,7 +29,9 @@
           <Button x:Name="ApproveButton" Content="Approve selected host" IsEnabled="False" Click="OnApproveClicked"/>
           <Button x:Name="DenyButton" Content="Deny" IsEnabled="False" Click="OnDenyClicked"/>
           <Button x:Name="DownloadButton" Content="Download" IsEnabled="False" Click="OnDownloadClicked"/>
-          <Button x:Name="CancelButton" Content="Cancel download" IsEnabled="False" Click="OnCancelClicked"/>
+          <Button x:Name="PauseButton" Content="Pause" IsEnabled="False" Click="OnPauseClicked"/>
+          <Button x:Name="ResumeButton" Content="Resume" IsEnabled="False" Click="OnResumeClicked"/>
+          <Button x:Name="CancelButton" Content="Cancel" IsEnabled="False" Click="OnCancelClicked"/>
         </StackPanel>
         <StackPanel Grid.Row="2" Spacing="5" Margin="0,10,0,4">
           <ProgressBar x:Name="DownloadProgressBar" Minimum="0" Maximum="100" Value="0" Height="7" IsVisible="False"/>
