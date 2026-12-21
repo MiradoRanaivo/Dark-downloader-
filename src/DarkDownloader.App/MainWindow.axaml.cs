@@ -125,11 +125,6 @@ public partial class MainWindow : Window
         _activeDownload = downloadCancellation;
         _activeRequestId = requestId;
         _activeCommittedBytes = 0;
-        if (resume)
-        {
-            var saved = await _runtime.PartialStore.LoadAsync(requestId);
-            _activeCommittedBytes = saved?.BytesReceived ?? 0;
-        }
         DownloadProgressBar.Value = 0;
         DownloadProgressBar.IsIndeterminate = true;
         DownloadProgressBar.IsVisible = true;
@@ -137,7 +132,7 @@ public partial class MainWindow : Window
         StatusText.Text = resume ? "Resuming with validated HTTP Range…" : "Starting approved HTTPS download…";
         UpdateSelectionButtons();
 
-        var progress = new InlineProgress<DownloadProgress>(value =>
+        var progress = new Progress<DownloadProgress>(value =>
         {
             if (_activeRequestId != requestId) return;
             _activeCommittedBytes = value.BytesReceived;
@@ -156,6 +151,11 @@ public partial class MainWindow : Window
 
         try
         {
+            if (resume)
+            {
+                var saved = await _runtime.PartialStore.LoadAsync(requestId, downloadCancellation.Token);
+                _activeCommittedBytes = saved?.BytesReceived ?? 0;
+            }
             var stored = resume
                 ? await _runtime.Engine.ResumeAsync(requestId, _runtime.PartialStore,
                     downloadCancellation.Token, progress)
@@ -226,11 +226,6 @@ public partial class MainWindow : Window
         for (var i = 0; i < _rows.Count; i++)
             if (_rows[i].Id == item.Id) { index = i; break; }
         if (index >= 0) _rows[index] = ToRow(item);
-    }
-
-    private sealed class InlineProgress<T>(Action<T> report) : IProgress<T>
-    {
-        public void Report(T value) => report(value);
     }
 
     private static QueueRow ToRow(DownloadRequest item) => new()
