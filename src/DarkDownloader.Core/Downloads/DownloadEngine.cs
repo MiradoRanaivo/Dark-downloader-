@@ -196,8 +196,7 @@ public sealed class DownloadEngine
 
                 _queue.MarkDownloading(requestId);
                 state = await partialStore.AppendValidatedAsync(
-                    state, range, response.Content, _maximumBytes, cancellationToken).ConfigureAwait(false);
-                progress?.Report(new DownloadProgress(state.BytesReceived, state.TotalBytes));
+                    state, range, response.Content, _maximumBytes, cancellationToken, progress).ConfigureAwait(false);
                 if (state.BytesReceived != state.TotalBytes)
                     throw new EndOfStreamException("The resumed transfer did not complete the stored representation.");
 
