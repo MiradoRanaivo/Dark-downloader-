@@ -16,6 +16,7 @@ Cross-platform Avalonia desktop shell for Windows and Linux.
 - The Download button starts the Core DownloadEngine using Direct HTTPS only.
 - The UI reports actual bytes written by the safe writer. A percentage is shown when a valid Content-Length is available; otherwise the progress indicator is indeterminate and displays received bytes.
 - Cancel signals the active request's cancellation token. The Core queue transitions to Cancelled and the writer removes its temporary file when cancellation interrupts writing.
+- Each app launch creates a unique GUID-named partial-download directory in private session storage and holds an exclusive session marker while running. At startup, recognized old session directories whose marker is no longer locked are cleaned up; active sessions and unrecognized directories are left untouched. Normal shutdown removes the current session directory.
 - Completed files are saved under the user's Documents/Dark Downloader directory.
 - The current per-file size limit is 10 GiB.
 - Onion requests are shown as requiring Tor and cannot be approved in this Direct-only UI.
