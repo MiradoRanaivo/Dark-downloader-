@@ -139,6 +139,16 @@ public sealed class PartialDownloadStore
             if (read > range.Length - receivedFromResponse)
                 throw new InvalidDataException("Server sent more bytes than the validated Content-Range.");
 
+            // Do not commit the final chunk until EOF confirms the body
+            // contains exactly the advertised range. Otherwise a later local
+            // publish could mistake an overlong response for a complete file.
+            if (receivedFromResponse + read == range.Length)
+            {
+                var extra = new byte[1];
+                if (await responseContent.ReadAsync(extra.AsMemory(), cancellationToken).ConfigureAwait(false) != 0)
+                    throw new InvalidDataException("Server sent more bytes than the validated Content-Range.");
+            }
+
             var previousBytes = current.BytesReceived;
             try
             {
@@ -163,12 +173,6 @@ public sealed class PartialDownloadStore
             try { progress?.Report(new DownloadProgress(current.BytesReceived, current.TotalBytes)); }
             catch { /* Progress observers must not affect transfer integrity. */ }
         }
-
-        // A 206 body must contain exactly the advertised range, not merely a
-        // valid prefix. Check for an extra byte before accepting the response.
-        var extra = new byte[1];
-        if (await responseContent.ReadAsync(extra.AsMemory(), cancellationToken).ConfigureAwait(false) != 0)
-            throw new InvalidDataException("Server sent more bytes than the validated Content-Range.");
 
         return current;
     }
