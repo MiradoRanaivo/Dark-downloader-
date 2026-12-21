@@ -22,6 +22,7 @@ public partial class MainWindow : Window
     private readonly ObservableCollection<QueueRow> _rows = new();
     private CancellationTokenSource? _activeDownload;
     private Guid? _activeRequestId;
+    private long _activeCommittedBytes;
     private bool _isClosing;
 
     public MainWindow()
@@ -123,6 +124,12 @@ public partial class MainWindow : Window
         var downloadCancellation = new CancellationTokenSource();
         _activeDownload = downloadCancellation;
         _activeRequestId = requestId;
+        _activeCommittedBytes = 0;
+        if (resume)
+        {
+            var saved = await _runtime.PartialStore.LoadAsync(requestId);
+            _activeCommittedBytes = saved?.BytesReceived ?? 0;
+        }
         DownloadProgressBar.Value = 0;
         DownloadProgressBar.IsIndeterminate = true;
         DownloadProgressBar.IsVisible = true;
@@ -130,9 +137,10 @@ public partial class MainWindow : Window
         StatusText.Text = resume ? "Resuming with validated HTTP Range…" : "Starting approved HTTPS download…";
         UpdateSelectionButtons();
 
-        var progress = new Progress<DownloadProgress>(value =>
+        var progress = new InlineProgress<DownloadProgress>(value =>
         {
             if (_activeRequestId != requestId) return;
+            _activeCommittedBytes = value.BytesReceived;
             if (value.TotalBytes is > 0)
             {
                 DownloadProgressBar.IsIndeterminate = false;
@@ -150,7 +158,7 @@ public partial class MainWindow : Window
         {
             var stored = resume
                 ? await _runtime.Engine.ResumeAsync(requestId, _runtime.PartialStore,
-                    downloadCancellation.Token)
+                    downloadCancellation.Token, progress)
                 : await _runtime.Engine.DownloadAsync(requestId, downloadCancellation.Token, progress);
             ReplaceRow(_queue.Get(requestId));
             DownloadProgressBar.IsIndeterminate = false;
@@ -187,8 +195,10 @@ public partial class MainWindow : Window
         var requestId = _activeRequestId.Value;
         try
         {
-            var partial = await _runtime.PartialStore.LoadAsync(requestId);
-            if (partial is null || partial.BytesReceived <= 0)
+            // The partial store lock is held while a response is streamed.
+            // Use the last committed progress checkpoint instead of reading the
+            // store here, which would wait until the transfer had already ended.
+            if (_activeCommittedBytes <= 0)
             {
                 StatusText.Text = "Pause is available after the first resumable checkpoint.";
                 return;
@@ -216,6 +226,11 @@ public partial class MainWindow : Window
         for (var i = 0; i < _rows.Count; i++)
             if (_rows[i].Id == item.Id) { index = i; break; }
         if (index >= 0) _rows[index] = ToRow(item);
+    }
+
+    private sealed class InlineProgress<T>(Action<T> report) : IProgress<T>
+    {
+        public void Report(T value) => report(value);
     }
 
     private static QueueRow ToRow(DownloadRequest item) => new()
