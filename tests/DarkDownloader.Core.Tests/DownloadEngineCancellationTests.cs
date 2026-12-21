@@ -132,7 +132,7 @@ public sealed class DownloadEngineCancellationTests
     }
 
     [Fact]
-    public async Task CancellationAfterCheckpointPreservesCommittedBytesForInSessionResume()
+    public async Task ExplicitCancellationAfterCheckpointDeletesPartialData()
     {
         var root = Path.Combine(Path.GetTempPath(), "darkdl-tests", Guid.NewGuid().ToString("N"));
         var partialRoot = Path.Combine(Path.GetTempPath(), "darkdl-tests-state", Guid.NewGuid().ToString("N"));
@@ -155,11 +155,8 @@ public sealed class DownloadEngineCancellationTests
 
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => download);
 
-            var partial = await partialStore.LoadAsync(request.Id);
-            Assert.NotNull(partial);
-            Assert.Equal(3, partial.BytesReceived);
-            Assert.Equal(new byte[] { 1, 2, 3 },
-                await File.ReadAllBytesAsync(partialStore.GetPartialPath(request.Id)));
+            Assert.Null(await partialStore.LoadAsync(request.Id));
+            Assert.False(File.Exists(partialStore.GetPartialPath(request.Id)));
             Assert.Equal(DownloadStatus.Cancelled, queue.Get(request.Id).Status);
         }
         finally
