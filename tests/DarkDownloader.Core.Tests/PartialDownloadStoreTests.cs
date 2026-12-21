@@ -127,6 +127,32 @@ public sealed class PartialDownloadStoreTests
     }
 
     [Fact]
+    public async Task RejectsOverlongValidatedResponseBeforeCommittingFinalChunk()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "darkdl-partial", Guid.NewGuid().ToString("N"));
+        var id = Guid.NewGuid();
+        try
+        {
+            var store = new PartialDownloadStore(root);
+            var state = await store.CreateAsync(id, "media.example", "archive.bin", 6,
+                new ResumeValidator("ETag", "\"revision-1\""));
+            state = await store.AppendValidatedAsync(state, new ValidatedContentRange(0, 2, 6),
+                new MemoryStream(new byte[] { 1, 2, 3 }), 100);
+
+            await Assert.ThrowsAsync<InvalidDataException>(() => store.AppendValidatedAsync(
+                state, new ValidatedContentRange(3, 5, 6),
+                new MemoryStream(new byte[] { 4, 5, 6, 7 }), 100));
+
+            var loaded = await store.LoadAsync(id);
+            Assert.NotNull(loaded);
+            Assert.Equal(3, loaded.BytesReceived);
+            Assert.Equal(new byte[] { 1, 2, 3 },
+                await File.ReadAllBytesAsync(store.GetPartialPath(id)));
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [Fact]
     public async Task PreservesCheckpointedBytesFromShortValidatedResponse()
     {
         var root = Path.Combine(Path.GetTempPath(), "darkdl-partial", Guid.NewGuid().ToString("N"));
