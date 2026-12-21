@@ -241,8 +241,8 @@ public sealed class DownloadEngine
         }
     }
 
-    private const int MaximumSendAttempts = 3;
-    private static readonly TimeSpan MaximumRetryDelay = TimeSpan.FromSeconds(5);
+    private const int MaximumSendAttempts = 4;
+    private static readonly TimeSpan MaximumRetryDelay = TimeSpan.FromSeconds(4);
 
     /// <summary>
     /// Retries only transient failures while establishing/receiving response
@@ -286,7 +286,7 @@ public sealed class DownloadEngine
 
     private static TimeSpan GetBackoffDelay(int attempt)
     {
-        var milliseconds = Math.Min(250 * Math.Pow(2, attempt - 1), MaximumRetryDelay.TotalMilliseconds);
+        var milliseconds = Math.Min(1000 * Math.Pow(2, attempt - 1), MaximumRetryDelay.TotalMilliseconds);
         return TimeSpan.FromMilliseconds(milliseconds);
     }
 
