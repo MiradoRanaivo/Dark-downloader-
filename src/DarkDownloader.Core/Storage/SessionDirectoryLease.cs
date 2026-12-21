@@ -95,13 +95,6 @@ public sealed class SessionDirectoryLease : IDisposable
 
             try
             {
-                // On Windows the marker handle must be closed before the final
-                // directory removal. A second cleanup may win this race, which
-                // is harmless because session IDs are never reused.
-            }
-            catch (IOException) { }
-            try
-            {
                 File.Delete(markerPath);
                 Directory.Delete(candidate, recursive: false);
             }
