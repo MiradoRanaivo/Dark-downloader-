@@ -122,7 +122,7 @@ public sealed class DownloadEngineCancellationTests
             IReadOnlyDictionary<string, IReadOnlyList<string>> headers =
                 new Dictionary<string, IReadOnlyList<string>>(StringComparer.OrdinalIgnoreCase)
                 {
-                    ["Content-Length"] = new[] { "128" },
+                    ["Content-Length"] = new[] { "6" },
                     ["ETag"] = new[] { "\"revision-1\"" },
                     ["Content-Disposition"] = new[] { "attachment; filename=checkpointed.bin" }
                 };
@@ -202,7 +202,7 @@ public sealed class DownloadEngineCancellationTests
             IReadOnlyDictionary<string, IReadOnlyList<string>> headers =
                 new Dictionary<string, IReadOnlyList<string>>(StringComparer.OrdinalIgnoreCase)
                 {
-                    ["Content-Range"] = new[] { "bytes 3-5/128" },
+                    ["Content-Range"] = new[] { "bytes 3-5/6" },
                     ["Content-Length"] = new[] { "3" },
                     ["ETag"] = new[] { "\"revision-1\"" }
                 };
