@@ -206,28 +206,31 @@ public sealed class SafeDownloadWriter
                 continue;
             }
 
-            using (reservation)
+            try
             {
-                try
+                using (reservation)
                 {
                     if (File.Exists(fullPath) || Directory.Exists(fullPath))
                         continue;
 
-                    File.Move(temporaryPath, fullPath, overwrite: false);
-                    return (candidate, fullPath);
+                    try
+                    {
+                        File.Move(temporaryPath, fullPath, overwrite: false);
+                        return (candidate, fullPath);
+                    }
+                    catch (IOException) when (File.Exists(fullPath) || Directory.Exists(fullPath))
+                    {
+                        // A file outside this process may have claimed the name.
+                    }
+                    catch (UnauthorizedAccessException) when (File.Exists(fullPath) || Directory.Exists(fullPath))
+                    {
+                        // Windows may report an access error for a concurrent collision.
+                    }
                 }
-                catch (IOException) when (File.Exists(fullPath) || Directory.Exists(fullPath))
-                {
-                    // A file outside this process may have claimed the name.
-                }
-                catch (UnauthorizedAccessException) when (File.Exists(fullPath) || Directory.Exists(fullPath))
-                {
-                    // Windows may report an access error for a concurrent collision.
-                }
-                finally
-                {
-                    TryDelete(reservationPath);
-                }
+            }
+            finally
+            {
+                TryDelete(reservationPath);
             }
         }
 
