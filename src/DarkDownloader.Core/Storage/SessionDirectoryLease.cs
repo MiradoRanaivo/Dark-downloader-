@@ -31,7 +31,7 @@ public sealed class SessionDirectoryLease : IDisposable
         {
             var markerPath = Path.Combine(sessionPath, MarkerName);
             var marker = new FileStream(markerPath, FileMode.CreateNew, FileAccess.ReadWrite,
-                FileShare.Delete, 1, FileOptions.None);
+                FileShare.None, 1, FileOptions.None);
             if (OperatingSystem.IsLinux())
                 File.SetUnixFileMode(markerPath, UnixFileMode.UserRead | UnixFileMode.UserWrite);
             return new SessionDirectoryLease(sessionPath, marker);
@@ -46,7 +46,7 @@ public sealed class SessionDirectoryLease : IDisposable
 
     /// <summary>
     /// Removes only recognized session directories whose marker can be opened
-    /// exclusively. Active sessions hold that marker with delete-only sharing, which denies competing read/write opens.
+    /// exclusively. Active sessions hold that marker with FileShare.None.
     /// Unrecognized directories and malformed names are deliberately ignored.
     /// </summary>
     public static void CleanupOrphanedSessions(string sessionsRoot)
@@ -70,7 +70,7 @@ public sealed class SessionDirectoryLease : IDisposable
             try
             {
                 using var marker = new FileStream(markerPath, FileMode.Open, FileAccess.ReadWrite,
-                    FileShare.Delete, 1, FileOptions.None);
+                    FileShare.None, 1, FileOptions.None);
 
                 // Delete while holding the exclusive marker. If another
                 // cleanup races, it cannot acquire this marker concurrently.
@@ -82,11 +82,28 @@ public sealed class SessionDirectoryLease : IDisposable
                 foreach (var directory in Directory.EnumerateDirectories(candidate))
                     Directory.Delete(directory, recursive: true);
 
-                // The marker permits delete sharing but denies competing read/write
-                // opens. Remove it and the directory before releasing this handle,
-                // so a second cleanup cannot acquire the lock in between.
+            }
+            catch (IOException)
+            {
+                // A live session or an inaccessible/inconsistent directory is
+                // left untouched; cleanup must never block app startup.
+                continue;
+            }
+            catch (UnauthorizedAccessException)
+            {
+                continue;
+            }
+
+            // Release the exclusive marker before deleting it (required on
+            // Windows). The directory is uniquely named and only stale sessions
+            // are considered, so a competing cleanup will simply retry safely.
+            try
+            {
                 File.Delete(markerPath);
                 Directory.Delete(candidate, recursive: false);
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
             }
             catch (IOException)
             {
@@ -105,15 +122,8 @@ public sealed class SessionDirectoryLease : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
-        try
-        {
-            var markerPath = Path.Combine(DirectoryPath, MarkerName);
-            if (File.Exists(markerPath)) File.Delete(markerPath);
-            if (Directory.Exists(DirectoryPath)) Directory.Delete(DirectoryPath, recursive: true);
-        }
-        finally
-        {
-            _lock.Dispose();
-        }
+        _lock.Dispose();
+        if (Directory.Exists(DirectoryPath))
+            Directory.Delete(DirectoryPath, recursive: true);
     }
 }
