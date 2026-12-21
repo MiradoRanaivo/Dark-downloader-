@@ -201,8 +201,10 @@ public sealed class SafeDownloadWriter
                     FileAccess.Write, FileShare.None, 1, FileOptions.None);
                 SetPrivateFilePermissions(reservationPath);
             }
-            catch (IOException) when (File.Exists(reservationPath))
+            catch (IOException)
             {
+                // The candidate reservation may have been claimed concurrently.
+                // Move to the next suffix rather than relying on a racy existence check.
                 continue;
             }
 
