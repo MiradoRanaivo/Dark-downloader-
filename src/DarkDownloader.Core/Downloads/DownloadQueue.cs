@@ -2,27 +2,11 @@ using DarkDownloader.Core.Security;
 
 namespace DarkDownloader.Core.Downloads;
 
-/// <summary>
-/// Runtime request containing a transient source URI. Do not serialize or log it.
-/// Use DownloadRequestSummary for UI lists and history.
-/// </summary>
-public sealed record DownloadRequest(
-    Guid Id,
-    Uri Source,
-    string Host,
-    bool IsOnion,
-    DateTimeOffset SubmittedAt,
-    DownloadStatus Status,
-    string? FileName);
+public sealed record DownloadRequest(Guid Id, Uri Source, string Host, bool IsOnion,
+    DateTimeOffset SubmittedAt, DownloadStatus Status, string? FileName);
 
-/// <summary>Safe list projection that deliberately excludes the complete source URL.</summary>
-public sealed record DownloadRequestSummary(
-    Guid Id,
-    string Host,
-    bool IsOnion,
-    DateTimeOffset SubmittedAt,
-    DownloadStatus Status,
-    string? FileName);
+public sealed record DownloadRequestSummary(Guid Id, string Host, bool IsOnion,
+    DateTimeOffset SubmittedAt, DownloadStatus Status, string? FileName);
 
 public sealed class DownloadQueue
 {
@@ -32,18 +16,12 @@ public sealed class DownloadQueue
     public IReadOnlyList<DownloadRequestSummary> GetAll()
     {
         lock (_gate)
-            return _requests.Values
-                .OrderByDescending(x => x.SubmittedAt)
-                .Select(x => new DownloadRequestSummary(
-                    x.Id, x.Host, x.IsOnion, x.SubmittedAt, x.Status, x.FileName))
-                .ToArray();
+            return _requests.Values.OrderByDescending(x => x.SubmittedAt)
+                .Select(x => new DownloadRequestSummary(x.Id, x.Host, x.IsOnion,
+                    x.SubmittedAt, x.Status, x.FileName)).ToArray();
     }
 
-    /// <summary>Returns transient runtime data for an explicitly requested item only.</summary>
-    public DownloadRequest Get(Guid id)
-    {
-        lock (_gate) return GetLocked(id);
-    }
+    public DownloadRequest Get(Guid id) { lock (_gate) return GetLocked(id); }
 
     public DownloadRequest Submit(string url)
     {
@@ -79,7 +57,6 @@ public sealed class DownloadQueue
         }
     }
 
-    /// <summary>Marks an active transfer cancelled after its cancellation token is signalled.</summary>
     public DownloadRequest Cancel(Guid id)
     {
         lock (_gate)
@@ -91,18 +68,27 @@ public sealed class DownloadQueue
         }
     }
 
-    /// <summary>
-    /// Re-authorizes a failed or paused request for an explicit resume attempt.
-    /// The source approval is checked again; no network action is performed here.
-    /// </summary>
+    /// <summary>Marks an active transfer paused before its cancellation token is signalled.</summary>
+    public DownloadRequest Pause(Guid id)
+    {
+        lock (_gate)
+        {
+            var item = GetLocked(id);
+            Require(item.Status is DownloadStatus.Connecting or DownloadStatus.Downloading,
+                "Only an active download can be paused.");
+            return Set(item with { Status = DownloadStatus.Paused });
+        }
+    }
+
     public DownloadRequest PrepareResume(Guid id, ISourceApproval sources)
     {
         ArgumentNullException.ThrowIfNull(sources);
         lock (_gate)
         {
             var item = GetLocked(id);
-            Require(item.Status is DownloadStatus.Approved or DownloadStatus.Failed or DownloadStatus.Paused or DownloadStatus.Cancelled,
-                "Only an approved, failed or paused request can be resumed.");
+            Require(item.Status is DownloadStatus.Approved or DownloadStatus.Failed or
+                DownloadStatus.Paused or DownloadStatus.Cancelled,
+                "Only an approved, failed, paused or cancelled request can be resumed.");
             Require(sources.Contains(item.Host), "The source is no longer approved.");
             return Set(item with { Status = DownloadStatus.Approved });
         }
@@ -157,11 +143,7 @@ public sealed class DownloadQueue
         _requests.TryGetValue(id, out var item) ? item :
             throw new KeyNotFoundException("Download request not found.");
 
-    private DownloadRequest Set(DownloadRequest item)
-    {
-        _requests[item.Id] = item;
-        return item;
-    }
+    private DownloadRequest Set(DownloadRequest item) { _requests[item.Id] = item; return item; }
 
     private static void Require(bool condition, string message)
     {
