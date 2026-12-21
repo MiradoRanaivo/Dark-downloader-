@@ -12,7 +12,7 @@ namespace DarkDownloader.App;
 public sealed class DownloadRuntime : IDisposable
 {
     private readonly IDisposable _transport;
-    private readonly string _partialStoreDirectory;
+    private readonly SessionDirectoryLease _sessionLease;
     private bool _disposed;
 
     public DownloadQueue Queue { get; }
@@ -20,13 +20,13 @@ public sealed class DownloadRuntime : IDisposable
     public NetworkRoutePolicy Route { get; }
 
     private DownloadRuntime(DownloadQueue queue, DownloadEngine engine,
-        IDisposable transport, NetworkRoutePolicy route, string partialStoreDirectory)
+        IDisposable transport, NetworkRoutePolicy route, SessionDirectoryLease sessionLease)
     {
         Queue = queue;
         Engine = engine;
         _transport = transport;
         Route = route;
-        _partialStoreDirectory = partialStoreDirectory;
+        _sessionLease = sessionLease;
     }
 
     public static DownloadRuntime CreateDirect(
@@ -37,23 +37,21 @@ public sealed class DownloadRuntime : IDisposable
     {
         ArgumentNullException.ThrowIfNull(queue);
         ArgumentNullException.ThrowIfNull(approvedSources);
-        var sessionsRoot = PrivateStateDirectory.EnsureCreated(
-            Path.Combine(PrivateStateDirectory.ResolvePath(), "sessions"));
-        var partialStoreDirectory = Path.Combine(sessionsRoot, Guid.NewGuid().ToString("N"));
-        var partialStore = new PartialDownloadStore(partialStoreDirectory);
+        var sessionsRoot = Path.Combine(PrivateStateDirectory.ResolvePath(), "sessions");
+        var sessionLease = SessionDirectoryLease.Create(sessionsRoot);
+        var partialStore = new PartialDownloadStore(sessionLease.DirectoryPath);
         var route = NetworkRoutePolicy.Direct();
         var transport = new DirectHttpsTransport();
         try
         {
             var engine = new DownloadEngine(queue, approvedSources, transport, route,
                 new SafeDownloadWriter(destinationDirectory), maximumBytes, partialStore: partialStore);
-            return new DownloadRuntime(queue, engine, transport, route, partialStoreDirectory);
+            return new DownloadRuntime(queue, engine, transport, route, sessionLease);
         }
         catch
         {
             transport.Dispose();
-            if (Directory.Exists(partialStoreDirectory))
-                Directory.Delete(partialStoreDirectory, recursive: true);
+            sessionLease.Dispose();
             throw;
         }
     }
@@ -63,7 +61,6 @@ public sealed class DownloadRuntime : IDisposable
         if (_disposed) return;
         _disposed = true;
         _transport.Dispose();
-        if (Directory.Exists(_partialStoreDirectory))
-            Directory.Delete(_partialStoreDirectory, recursive: true);
+        _sessionLease.Dispose();
     }
 }
