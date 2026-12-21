@@ -27,8 +27,7 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
-        var destination = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
+        var destination = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
             "Dark Downloader");
         _runtime = DownloadRuntime.CreateDirect(_queue, _approvals, destination,
             maximumBytes: 10L * 1024 * 1024 * 1024);
@@ -36,22 +35,15 @@ public partial class MainWindow : Window
         Closed += (_, _) =>
         {
             _isClosing = true;
-            if (_activeDownload is not null)
-                _activeDownload.Cancel();
-            else
-                _runtime.Dispose();
+            if (_activeDownload is not null) _activeDownload.Cancel();
+            else _runtime.Dispose();
         };
     }
 
     private void OnAddClicked(object? sender, RoutedEventArgs e)
     {
         var value = UrlBox.Text?.Trim();
-        if (string.IsNullOrWhiteSpace(value))
-        {
-            StatusText.Text = "Enter a URL first.";
-            return;
-        }
-
+        if (string.IsNullOrWhiteSpace(value)) { StatusText.Text = "Enter a URL first."; return; }
         try
         {
             var item = _queue.Submit(value);
@@ -63,25 +55,24 @@ public partial class MainWindow : Window
                 : "URL validated and queued. Approve its exact hostname before downloading.";
         }
         catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
-        {
-            StatusText.Text = $"URL rejected: {ex.Message}";
-        }
+        { StatusText.Text = $"URL rejected: {ex.Message}"; }
         UpdateSelectionButtons();
     }
 
-    private void OnSelectionChanged(object? sender, SelectionChangedEventArgs e) =>
-        UpdateSelectionButtons();
+    private void OnSelectionChanged(object? sender, SelectionChangedEventArgs e) => UpdateSelectionButtons();
 
     private void UpdateSelectionButtons()
     {
         var selected = QueueList.SelectedItem as QueueRow;
+        var status = selected is null ? (DownloadStatus?)null : _queue.Get(selected.Id).Status;
         var isBusy = _activeRequestId.HasValue;
-        ApproveButton.IsEnabled = !isBusy && selected is not null &&
-            _queue.Get(selected.Id).Status == DownloadStatus.Pending && !_queue.Get(selected.Id).IsOnion;
-        DenyButton.IsEnabled = !isBusy && selected is not null &&
-            _queue.Get(selected.Id).Status == DownloadStatus.Pending;
-        DownloadButton.IsEnabled = !isBusy && selected is not null &&
-            _queue.Get(selected.Id).Status == DownloadStatus.Approved && !_queue.Get(selected.Id).IsOnion;
+        ApproveButton.IsEnabled = !isBusy && selected is not null && status == DownloadStatus.Pending &&
+            !_queue.Get(selected.Id).IsOnion;
+        DenyButton.IsEnabled = !isBusy && selected is not null && status == DownloadStatus.Pending;
+        DownloadButton.IsEnabled = !isBusy && selected is not null && status == DownloadStatus.Approved &&
+            !_queue.Get(selected.Id).IsOnion;
+        ResumeButton.IsEnabled = !isBusy && selected is not null && status == DownloadStatus.Paused;
+        PauseButton.IsEnabled = isBusy;
         CancelButton.IsEnabled = isBusy;
         AddButton.IsEnabled = !isBusy;
     }
@@ -97,9 +88,7 @@ public partial class MainWindow : Window
             StatusText.Text = $"Approved exact host: {approved.Host}. Ready for explicit download.";
         }
         catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or KeyNotFoundException)
-        {
-            StatusText.Text = $"Approval refused: {ex.Message}";
-        }
+        { StatusText.Text = $"Approval refused: {ex.Message}"; }
         UpdateSelectionButtons();
     }
 
@@ -113,29 +102,37 @@ public partial class MainWindow : Window
             StatusText.Text = $"Request denied for {denied.Host}.";
         }
         catch (Exception ex) when (ex is InvalidOperationException or KeyNotFoundException)
-        {
-            StatusText.Text = $"Unable to deny request: {ex.Message}";
-        }
+        { StatusText.Text = $"Unable to deny request: {ex.Message}"; }
         UpdateSelectionButtons();
     }
 
     private async void OnDownloadClicked(object? sender, RoutedEventArgs e)
     {
         if (QueueList.SelectedItem is not QueueRow selected || _activeRequestId.HasValue) return;
+        await RunDownloadAsync(selected.Id, resume: false);
+    }
 
+    private async void OnResumeClicked(object? sender, RoutedEventArgs e)
+    {
+        if (QueueList.SelectedItem is not QueueRow selected || _activeRequestId.HasValue) return;
+        await RunDownloadAsync(selected.Id, resume: true);
+    }
+
+    private async Task RunDownloadAsync(Guid requestId, bool resume)
+    {
         var downloadCancellation = new CancellationTokenSource();
         _activeDownload = downloadCancellation;
-        _activeRequestId = selected.Id;
+        _activeRequestId = requestId;
         DownloadProgressBar.Value = 0;
         DownloadProgressBar.IsIndeterminate = true;
         DownloadProgressBar.IsVisible = true;
-        ProgressText.Text = "Waiting for response headers…";
-        StatusText.Text = $"Connecting to {selected.Host} using Direct HTTPS…";
+        ProgressText.Text = resume ? "Validating saved partial download…" : "Waiting for response headers…";
+        StatusText.Text = resume ? "Resuming with validated HTTP Range…" : "Starting approved HTTPS download…";
         UpdateSelectionButtons();
 
         var progress = new Progress<DownloadProgress>(value =>
         {
-            if (_activeRequestId != selected.Id) return;
+            if (_activeRequestId != requestId) return;
             if (value.TotalBytes is > 0)
             {
                 DownloadProgressBar.IsIndeterminate = false;
@@ -151,8 +148,11 @@ public partial class MainWindow : Window
 
         try
         {
-            var stored = await _runtime.Engine.DownloadAsync(selected.Id, downloadCancellation.Token, progress);
-            ReplaceRow(_queue.Get(selected.Id));
+            var stored = resume
+                ? await _runtime.Engine.ResumeAsync(requestId, _runtime.PartialStore,
+                    downloadCancellation.Token)
+                : await _runtime.Engine.DownloadAsync(requestId, downloadCancellation.Token, progress);
+            ReplaceRow(_queue.Get(requestId));
             DownloadProgressBar.IsIndeterminate = false;
             DownloadProgressBar.Value = 100;
             ProgressText.Text = $"{stored.BytesWritten:N0} bytes · SHA-256 {stored.Sha256}";
@@ -160,25 +160,46 @@ public partial class MainWindow : Window
         }
         catch (OperationCanceledException)
         {
-            ReplaceRow(_queue.Get(selected.Id));
-            ProgressText.Text = "Download cancelled. Any resumable data is kept only until this app session ends.";
-            StatusText.Text = "Download cancelled.";
+            ReplaceRow(_queue.Get(requestId));
+            ProgressText.Text = "Transfer interrupted. Saved bytes remain available during this app session.";
+            StatusText.Text = _queue.Get(requestId).Status == DownloadStatus.Paused
+                ? "Download paused." : "Download cancelled.";
         }
         catch (Exception ex)
         {
-            ReplaceRow(_queue.Get(selected.Id));
+            ReplaceRow(_queue.Get(requestId));
             ProgressText.Text = "";
             StatusText.Text = $"Download failed: {ex.Message}";
         }
         finally
         {
-            if (ReferenceEquals(_activeDownload, downloadCancellation))
-                _activeDownload = null;
+            if (ReferenceEquals(_activeDownload, downloadCancellation)) _activeDownload = null;
             _activeRequestId = null;
             downloadCancellation.Dispose();
             if (_isClosing) _runtime.Dispose();
             UpdateSelectionButtons();
         }
+    }
+
+    private async void OnPauseClicked(object? sender, RoutedEventArgs e)
+    {
+        if (_activeDownload is null || !_activeRequestId.HasValue) return;
+        var requestId = _activeRequestId.Value;
+        try
+        {
+            var partial = await _runtime.PartialStore.LoadAsync(requestId);
+            if (partial is null || partial.BytesReceived <= 0)
+            {
+                StatusText.Text = "Pause is available after the first resumable checkpoint.";
+                return;
+            }
+            _queue.Pause(requestId);
+            PauseButton.IsEnabled = false;
+            StatusText.Text = "Pausing at the current checkpoint…";
+            _activeDownload.Cancel();
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or InvalidOperationException)
+        { StatusText.Text = $"Unable to pause safely: {ex.Message}"; }
     }
 
     private void OnCancelClicked(object? sender, RoutedEventArgs e)
