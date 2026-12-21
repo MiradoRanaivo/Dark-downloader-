@@ -136,6 +136,7 @@ public sealed class SafeDownloadWriterTests
             var contents = await Task.WhenAll(results.Select(result => File.ReadAllTextAsync(result.FullPath)));
             var expected = Enumerable.Range(0, 12).Select(index => $"payload-{index}");
             Assert.Equal(expected.OrderBy(value => value), contents.OrderBy(value => value));
+            Assert.Empty(Directory.EnumerateFiles(root, ".darkdl-reserve-*"));
         }
         finally
         {
