@@ -38,11 +38,24 @@ resume attempt; approval is checked again. A changed validator, HTTP 200,
 incorrect range, short body, or oversized body fails closed and does not append
 unvalidated bytes.
 
-**Not yet automatic:** fresh downloads do not yet create resumable state as
-they stream, and the queue itself is in-memory. The caller must create/manage a
-partial state through `PartialDownloadStore`; process-restart recovery of the
-request/approval is not implemented. Do not describe this as automatic pause /
-resume yet.
+Fresh downloads automatically create checkpointed partial state when
+the response has a positive Content-Length and a usable strong ETag or
+Last-Modified validator. Bytes and minimal metadata are committed as the body
+streams. Responses without a known positive length or usable validator use the
+non-resumable safe-writer path.
+
+The desktop app exposes pause after the first committed checkpoint and resume
+during the same app session. Pause marks the queue item Paused before cancelling
+the active read; resume re-checks exact-host approval and validates the 206
+response, range and validator before appending. Progress is reported during
+resumed transfers. Partial data is held in a unique session directory and
+removed on normal app shutdown; orphaned session directories are cleaned on a
+later launch when their exclusive session lock is no longer held.
+
+The queue and source approval remain in-memory. Recovery of the request and
+approval after process restart is intentionally not implemented. A forced
+process termination may leave an orphaned session directory until a later
+startup cleanup.
 
 ## Direct HTTPS transport
 
