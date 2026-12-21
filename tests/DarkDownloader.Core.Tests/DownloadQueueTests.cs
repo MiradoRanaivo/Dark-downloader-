@@ -53,6 +53,26 @@ public sealed class DownloadQueueTests
     }
 
     [Fact]
+    public void PausePreservesPausedStateAndRequiresReapprovalOnResume()
+    {
+        var queue = new DownloadQueue();
+        var approvals = new AllowList("media.example");
+        var request = queue.Submit("https://media.example/video");
+        queue.Approve(request.Id, approvals);
+        queue.BeginDownload(request.Id, approvals);
+        queue.MarkDownloading(request.Id);
+
+        request = queue.Pause(request.Id);
+        Assert.Equal(DownloadStatus.Paused, request.Status);
+        Assert.Throws<InvalidOperationException>(() => queue.Cancel(request.Id));
+
+        request = queue.PrepareResume(request.Id, approvals);
+        Assert.Equal(DownloadStatus.Approved, request.Status);
+        Assert.Throws<InvalidOperationException>(() =>
+            queue.PrepareResume(request.Id, new AllowList()));
+    }
+
+    [Fact]
     public void ListProjectionDoesNotExposeFullSourceUri()
     {
         var queue = new DownloadQueue();
