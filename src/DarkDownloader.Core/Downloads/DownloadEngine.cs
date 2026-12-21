@@ -57,8 +57,8 @@ public sealed class DownloadEngine
             while (true)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                using var response = await _transport.SendAsync(
-                    new OutboundRequest(current, HttpMethod.Get), _route, cancellationToken).ConfigureAwait(false);
+                using var response = await SendWithRetryAsync(
+                    new OutboundRequest(current, HttpMethod.Get), cancellationToken).ConfigureAwait(false);
 
                 if (IsRedirect(response.StatusCode))
                 {
@@ -171,9 +171,9 @@ public sealed class DownloadEngine
             while (true)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                using var response = await _transport.SendAsync(
+                using var response = await SendWithRetryAsync(
                     new OutboundRequest(current, HttpMethod.Get, state.BytesReceived, state.Validator.Value),
-                    _route, cancellationToken).ConfigureAwait(false);
+                    cancellationToken).ConfigureAwait(false);
 
                 if (IsRedirect(response.StatusCode))
                 {
@@ -218,6 +218,76 @@ public sealed class DownloadEngine
             catch (InvalidOperationException) { /* Preserve the original failure. */ }
             throw;
         }
+    }
+
+    private const int MaximumSendAttempts = 3;
+    private static readonly TimeSpan MaximumRetryDelay = TimeSpan.FromSeconds(5);
+
+    /// <summary>
+    /// Retries only transient failures while establishing/receiving response
+    /// headers. Response-body failures are deliberately not retried here: a
+    /// partial transfer must go through the validated Range resume path.
+    /// </summary>
+    private async Task<OutboundResponse> SendWithRetryAsync(
+        OutboundRequest request,
+        CancellationToken cancellationToken)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            OutboundResponse response;
+            try
+            {
+                response = await _transport.SendAsync(request, _route, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            catch (Exception exception) when (
+                attempt < MaximumSendAttempts &&
+                exception is HttpRequestException or IOException or TimeoutException or System.Net.Sockets.SocketException)
+            {
+                await Task.Delay(GetBackoffDelay(attempt), cancellationToken).ConfigureAwait(false);
+                continue;
+            }
+
+            if (attempt >= MaximumSendAttempts || !IsTransientStatus(response.StatusCode))
+                return response;
+
+            var delay = GetRetryAfterDelay(response.Headers) ?? GetBackoffDelay(attempt);
+            response.Dispose();
+            await Task.Delay(delay, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    private static bool IsTransientStatus(HttpStatusCode status) =>
+        status is HttpStatusCode.RequestTimeout or (HttpStatusCode)429 or
+            HttpStatusCode.InternalServerError or HttpStatusCode.BadGateway or
+            HttpStatusCode.ServiceUnavailable or HttpStatusCode.GatewayTimeout;
+
+    private static TimeSpan GetBackoffDelay(int attempt)
+    {
+        var milliseconds = Math.Min(250 * Math.Pow(2, attempt - 1), MaximumRetryDelay.TotalMilliseconds);
+        return TimeSpan.FromMilliseconds(milliseconds);
+    }
+
+    private static TimeSpan? GetRetryAfterDelay(
+        IReadOnlyDictionary<string, IReadOnlyList<string>> headers)
+    {
+        if (!headers.TryGetValue("Retry-After", out var values) || values.Count != 1)
+            return null;
+
+        var value = values[0].Trim();
+        if (int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var seconds))
+            return TimeSpan.FromSeconds(Math.Clamp(seconds, 0, (int)MaximumRetryDelay.TotalSeconds));
+
+        if (DateTimeOffset.TryParse(value, CultureInfo.InvariantCulture,
+                DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var date))
+        {
+            var delay = date - DateTimeOffset.UtcNow;
+            return delay <= TimeSpan.Zero ? TimeSpan.Zero :
+                delay > MaximumRetryDelay ? MaximumRetryDelay : delay;
+        }
+
+        return null;
     }
 
     private static ResumeValidator? TryGetResumeValidator(
