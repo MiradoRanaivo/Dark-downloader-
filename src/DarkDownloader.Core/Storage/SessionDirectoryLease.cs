@@ -54,53 +54,71 @@ public sealed class SessionDirectoryLease : IDisposable
         ArgumentException.ThrowIfNullOrWhiteSpace(sessionsRoot);
         var root = PrivateStateDirectory.EnsureCreated(sessionsRoot);
 
-        foreach (var candidate in Directory.EnumerateDirectories(root))
+        // Serialize cleanup across app processes. Per-session locks protect live
+        // sessions; this root lock prevents two startup cleaners racing while a
+        // stale marker is released and removed.
+        FileStream cleanupLock;
+        var cleanupLockPath = Path.Combine(root, ".darkdl-cleanup-lock");
+        try
         {
-            var name = Path.GetFileName(candidate);
-            if (!Guid.TryParseExact(name, "N", out _))
-                continue;
+            cleanupLock = new FileStream(cleanupLockPath, FileMode.OpenOrCreate,
+                FileAccess.ReadWrite, FileShare.None, 1, FileOptions.None);
+            if (OperatingSystem.IsLinux())
+                File.SetUnixFileMode(cleanupLockPath, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        }
+        catch (IOException) { return; }
+        catch (UnauthorizedAccessException) { return; }
 
-            var markerPath = Path.Combine(candidate, MarkerName);
-            var markerInfo = new FileInfo(markerPath);
-            markerInfo.Refresh();
-            if (!markerInfo.Exists || markerInfo.LinkTarget is not null ||
-                (markerInfo.Attributes & FileAttributes.ReparsePoint) != 0)
-                continue;
-
-            try
+        using (cleanupLock)
+        {
+            foreach (var candidate in Directory.EnumerateDirectories(root))
             {
-                using (var marker = new FileStream(markerPath, FileMode.Open, FileAccess.ReadWrite,
-                    FileShare.None, 1, FileOptions.None))
+                var name = Path.GetFileName(candidate);
+                if (!Guid.TryParseExact(name, "N", out _))
+                    continue;
+
+                var markerPath = Path.Combine(candidate, MarkerName);
+                var markerInfo = new FileInfo(markerPath);
+                markerInfo.Refresh();
+                if (!markerInfo.Exists || markerInfo.LinkTarget is not null ||
+                    (markerInfo.Attributes & FileAttributes.ReparsePoint) != 0)
+                    continue;
+
+                try
                 {
-                    foreach (var file in Directory.EnumerateFiles(candidate))
+                    using (var marker = new FileStream(markerPath, FileMode.Open, FileAccess.ReadWrite,
+                        FileShare.None, 1, FileOptions.None))
                     {
-                        if (!string.Equals(Path.GetFileName(file), MarkerName, StringComparison.Ordinal))
-                            File.Delete(file);
+                        foreach (var file in Directory.EnumerateFiles(candidate))
+                        {
+                            if (!string.Equals(Path.GetFileName(file), MarkerName, StringComparison.Ordinal))
+                                File.Delete(file);
+                        }
+                        foreach (var directory in Directory.EnumerateDirectories(candidate))
+                            Directory.Delete(directory, recursive: true);
                     }
-                    foreach (var directory in Directory.EnumerateDirectories(candidate))
-                        Directory.Delete(directory, recursive: true);
                 }
-            }
-            catch (IOException)
-            {
-                // A live session or an inaccessible/inconsistent directory is
-                // left untouched; cleanup must never block app startup.
-                continue;
-            }
-            catch (UnauthorizedAccessException)
-            {
-                continue;
-            }
+                catch (IOException)
+                {
+                    // A live session or an inaccessible/inconsistent directory is
+                    // left untouched; cleanup must never block app startup.
+                    continue;
+                }
+                catch (UnauthorizedAccessException)
+                {
+                    continue;
+                }
 
-            // The exclusive marker is released before deletion because Windows
-            // does not permit deleting an open file without delete sharing.
-            try
-            {
-                File.Delete(markerPath);
-                Directory.Delete(candidate, recursive: false);
+                // The exclusive marker is released before deletion because Windows
+                // does not permit deleting an open file without delete sharing.
+                try
+                {
+                    File.Delete(markerPath);
+                    Directory.Delete(candidate, recursive: false);
+                }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
             }
-            catch (IOException) { }
-            catch (UnauthorizedAccessException) { }
         }
     }
 
