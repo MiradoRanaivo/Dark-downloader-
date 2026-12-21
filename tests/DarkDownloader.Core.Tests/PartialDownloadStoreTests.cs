@@ -100,6 +100,33 @@ public sealed class PartialDownloadStoreTests
     }
 
     [Fact]
+    public async Task ValidatedAppendReportsProgressForEachReceivedChunk()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "darkdl-partial", Guid.NewGuid().ToString("N"));
+        var id = Guid.NewGuid();
+        try
+        {
+            var store = new PartialDownloadStore(root);
+            const int totalBytes = 160 * 1024;
+            var state = await store.CreateAsync(id, "media.example", "archive.bin", totalBytes,
+                new ResumeValidator("ETag", "\"revision-1\""));
+            var reported = new List<DownloadProgress>();
+            var progress = new InlineProgress<DownloadProgress>(reported.Add);
+
+            state = await store.AppendValidatedAsync(state,
+                new ValidatedContentRange(0, totalBytes - 1, totalBytes),
+                new MemoryStream(new byte[totalBytes]), totalBytes, progress: progress);
+
+            Assert.Equal(totalBytes, state.BytesReceived);
+            Assert.True(reported.Count >= 2);
+            Assert.Equal(totalBytes, reported[^1].BytesReceived);
+            Assert.True(reported.Zip(reported.Skip(1), (left, right) =>
+                right.BytesReceived > left.BytesReceived).All(isIncreasing => isIncreasing));
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [Fact]
     public async Task RollsBackShortResponseWithoutCorruptingExistingPartial()
     {
         var root = Path.Combine(Path.GetTempPath(), "darkdl-partial", Guid.NewGuid().ToString("N"));
@@ -237,6 +264,11 @@ public sealed class PartialDownloadStoreTests
                 store.LoadAsync(id, cancellation.Token));
         }
         finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    private sealed class InlineProgress<T>(Action<T> report) : IProgress<T>
+    {
+        public void Report(T value) => report(value);
     }
 
     private static async Task<Exception?> CaptureAppendAsync(
