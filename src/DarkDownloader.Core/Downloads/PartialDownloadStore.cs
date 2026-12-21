@@ -100,7 +100,8 @@ public sealed class PartialDownloadStore
         ValidatedContentRange range,
         Stream responseContent,
         long maximumBytes,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        IProgress<DownloadProgress>? progress = null)
     {
         ArgumentNullException.ThrowIfNull(state);
         await using var requestLock = await AcquireRequestLockAsync(state.RequestId, cancellationToken).ConfigureAwait(false);
@@ -161,6 +162,7 @@ public sealed class PartialDownloadStore
         try
         {
             await SaveMetadataAsync(updated, cancellationToken).ConfigureAwait(false);
+            progress?.Report(new DownloadProgress(updated.BytesReceived, updated.TotalBytes));
             return updated;
         }
         catch
