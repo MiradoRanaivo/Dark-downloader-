@@ -70,3 +70,18 @@ These are requirements for the transport and storage layers; the current Core UR
 - GitHub Actions workflow `Core CI` builds and tests on Ubuntu and Windows.
 - The security changes trigger new CI runs. Their final results must be checked before treating this revision as verified.
 - No claim is made here that DNS, IPv4/IPv6, or Tor traffic is leak-proof; those tests require the transport implementation.
+
+
+## Implementation follow-up — 2026-12-21
+
+The initial audit notes above describe an earlier implementation snapshot. The following items have since been implemented on `feature/cross-platform-core` and verified by the current Windows/Linux CI:
+
+- Fresh responses with a positive Content-Length and a usable strong ETag or Last-Modified validator are automatically checkpointed while streaming. The partial state remains scoped to the current app session.
+- Pause is exposed in the desktop UI after the first committed checkpoint. Resume rechecks exact-host approval and validates the 206 response, Content-Range and representation validator before appending.
+- Validated resume bodies are checkpointed incrementally. An interrupted response preserves only metadata-synchronized bytes; the current uncommitted chunk is rolled back. An overlong response is rejected before its final chunk is committed.
+- Explicit cancellation deletes partial bytes and metadata immediately. Pause and transient failures retain validated checkpoints only for the current app session.
+- Session directories use unique GUID names and an exclusive marker. Recognized orphaned session directories are cleaned at startup; normal shutdown removes the active session directory.
+- Transient request/header failures use a bounded retry policy. Response-body failures are not blindly retried; they must use the validated resume path.
+- Final-file publication uses an atomic same-directory move without overwriting existing files. Concurrent publishers choose distinct suffixes without creating reservation files.
+
+These changes do not close the previously documented platform-specific filesystem hardening, real-Tor integration, DNS/IP leak-testing, or OS firewall kill-switch gaps. CI success is build/test evidence, not a penetration-test or anonymity certification.
