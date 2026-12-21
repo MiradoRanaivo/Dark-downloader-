@@ -1,5 +1,6 @@
 using DarkDownloader.Core.Downloads;
 using DarkDownloader.Core.Networking;
+using DarkDownloader.Core.Storage;
 
 namespace DarkDownloader.App;
 
@@ -11,18 +12,21 @@ namespace DarkDownloader.App;
 public sealed class DownloadRuntime : IDisposable
 {
     private readonly IDisposable _transport;
+    private readonly string _partialStoreDirectory;
+    private bool _disposed;
 
     public DownloadQueue Queue { get; }
     public DownloadEngine Engine { get; }
     public NetworkRoutePolicy Route { get; }
 
     private DownloadRuntime(DownloadQueue queue, DownloadEngine engine,
-        IDisposable transport, NetworkRoutePolicy route)
+        IDisposable transport, NetworkRoutePolicy route, string partialStoreDirectory)
     {
         Queue = queue;
         Engine = engine;
         _transport = transport;
         Route = route;
+        _partialStoreDirectory = partialStoreDirectory;
     }
 
     public static DownloadRuntime CreateDirect(
@@ -33,20 +37,33 @@ public sealed class DownloadRuntime : IDisposable
     {
         ArgumentNullException.ThrowIfNull(queue);
         ArgumentNullException.ThrowIfNull(approvedSources);
+        var sessionsRoot = PrivateStateDirectory.EnsureCreated(
+            Path.Combine(PrivateStateDirectory.ResolvePath(), "sessions"));
+        var partialStoreDirectory = Path.Combine(sessionsRoot, Guid.NewGuid().ToString("N"));
+        var partialStore = new PartialDownloadStore(partialStoreDirectory);
         var route = NetworkRoutePolicy.Direct();
         var transport = new DirectHttpsTransport();
         try
         {
             var engine = new DownloadEngine(queue, approvedSources, transport, route,
-                new SafeDownloadWriter(destinationDirectory), maximumBytes);
-            return new DownloadRuntime(queue, engine, transport, route);
+                new SafeDownloadWriter(destinationDirectory), maximumBytes, partialStore: partialStore);
+            return new DownloadRuntime(queue, engine, transport, route, partialStoreDirectory);
         }
         catch
         {
             transport.Dispose();
+            if (Directory.Exists(partialStoreDirectory))
+                Directory.Delete(partialStoreDirectory, recursive: true);
             throw;
         }
     }
 
-    public void Dispose() => _transport.Dispose();
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        _transport.Dispose();
+        if (Directory.Exists(_partialStoreDirectory))
+            Directory.Delete(_partialStoreDirectory, recursive: true);
+    }
 }
