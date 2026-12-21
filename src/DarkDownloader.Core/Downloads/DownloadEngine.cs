@@ -122,6 +122,13 @@ public sealed class DownloadEngine
             catch (InvalidOperationException) { }
             throw;
         }
+        catch (InvalidDataException)
+        {
+            _partialStore.Delete(requestId);
+            try { _queue.Fail(requestId); }
+            catch (InvalidOperationException) { }
+            throw;
+        }
         catch
         {
             try { _queue.Fail(requestId); }
@@ -216,6 +223,13 @@ public sealed class DownloadEngine
             catch (KeyNotFoundException) { }
             if (!paused) partialStore.Delete(requestId);
             try { _queue.Cancel(requestId); }
+            catch (InvalidOperationException) { }
+            throw;
+        }
+        catch (InvalidDataException)
+        {
+            partialStore.Delete(requestId);
+            try { _queue.Fail(requestId); }
             catch (InvalidOperationException) { }
             throw;
         }
