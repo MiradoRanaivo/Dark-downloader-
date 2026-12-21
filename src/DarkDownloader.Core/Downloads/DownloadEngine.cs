@@ -259,9 +259,9 @@ public sealed class DownloadEngine
     }
 
     private static bool IsTransientStatus(HttpStatusCode status) =>
-        status is HttpStatusCode.RequestTimeout or (HttpStatusCode)429 or
-            HttpStatusCode.InternalServerError or HttpStatusCode.BadGateway or
-            HttpStatusCode.ServiceUnavailable or HttpStatusCode.GatewayTimeout;
+        status == HttpStatusCode.RequestTimeout || (int)status == 429 ||
+        status == HttpStatusCode.InternalServerError || status == HttpStatusCode.BadGateway ||
+        status == HttpStatusCode.ServiceUnavailable || status == HttpStatusCode.GatewayTimeout;
 
     private static TimeSpan GetBackoffDelay(int attempt)
     {
