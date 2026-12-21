@@ -78,6 +78,97 @@ public sealed class DownloadEngineCancellationTests
         }
     }
 
+    private sealed class PartialThenBlockingReadStream : Stream
+    {
+        private int _reads;
+        private readonly TaskCompletionSource _blockedRead =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task BlockedRead => _blockedRead.Task;
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+
+        public override async ValueTask<int> ReadAsync(
+            Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            if (Interlocked.Increment(ref _reads) == 1)
+            {
+                new byte[] { 1, 2, 3 }.AsMemory().CopyTo(buffer);
+                return 3;
+            }
+
+            _blockedRead.TrySetResult();
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            return 0;
+        }
+
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override void Flush() => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
+
+    private sealed class PartialThenBlockingTransport(PartialThenBlockingReadStream stream) : IOutboundTransport
+    {
+        public Task<OutboundResponse> SendAsync(
+            OutboundRequest request,
+            NetworkRoutePolicy route,
+            CancellationToken cancellationToken = default)
+        {
+            IReadOnlyDictionary<string, IReadOnlyList<string>> headers =
+                new Dictionary<string, IReadOnlyList<string>>(StringComparer.OrdinalIgnoreCase)
+                {
+                    ["Content-Length"] = new[] { "128" },
+                    ["ETag"] = new[] { "\"revision-1\"" },
+                    ["Content-Disposition"] = new[] { "attachment; filename=checkpointed.bin" }
+                };
+            return Task.FromResult(new OutboundResponse(
+                HttpStatusCode.OK, request.Source.Uri, headers, stream));
+        }
+    }
+
+    [Fact]
+    public async Task CancellationAfterCheckpointPreservesCommittedBytesForInSessionResume()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "darkdl-tests", Guid.NewGuid().ToString("N"));
+        var partialRoot = Path.Combine(Path.GetTempPath(), "darkdl-tests-state", Guid.NewGuid().ToString("N"));
+        var queue = new DownloadQueue();
+        var approvals = new AllowList();
+        var request = queue.Submit("https://media.example/file");
+        queue.Approve(request.Id, approvals);
+        var stream = new PartialThenBlockingReadStream();
+        var partialStore = new PartialDownloadStore(partialRoot);
+        var engine = new DownloadEngine(
+            queue, approvals, new PartialThenBlockingTransport(stream), NetworkRoutePolicy.Direct(),
+            new SafeDownloadWriter(root), maximumBytes: 1024, partialStore: partialStore);
+
+        try
+        {
+            using var cancellation = new CancellationTokenSource();
+            var download = engine.DownloadAsync(request.Id, cancellation.Token);
+            await stream.BlockedRead.WaitAsync(TimeSpan.FromSeconds(5));
+            cancellation.Cancel();
+
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => download);
+
+            var partial = await partialStore.LoadAsync(request.Id);
+            Assert.NotNull(partial);
+            Assert.Equal(3, partial.BytesReceived);
+            Assert.Equal(new byte[] { 1, 2, 3 },
+                await File.ReadAllBytesAsync(partialStore.GetPartialPath(request.Id)));
+            Assert.Equal(DownloadStatus.Cancelled, queue.Get(request.Id).Status);
+        }
+        finally
+        {
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+            if (Directory.Exists(partialRoot)) Directory.Delete(partialRoot, recursive: true);
+        }
+    }
+
     [Fact]
     public async Task CancellationWhileConnectingMarksRequestCancelledWithoutCreatingFiles()
     {
