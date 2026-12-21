@@ -15,9 +15,9 @@ Cross-platform Avalonia desktop shell for Windows and Linux.
 - An in-memory ApprovedHostRegistry is shared with the engine.
 - The Download button starts the Core DownloadEngine using Direct HTTPS only.
 - The UI reports actual bytes written by the safe writer. A percentage is shown when a valid Content-Length is available; otherwise the progress indicator is indeterminate and displays received bytes.
-- Pause is available after the first committed resumable checkpoint. It marks the queue item Paused before cancelling the active read, preserving only committed bytes for resume during the current app session.
+- Pause is available after the first committed resumable checkpoint. It marks the queue item Paused before cancelling the active read, preserving only committed bytes for resume during the current app session. Explicit cancellation deletes partial bytes and metadata immediately.
 - Resume rechecks the exact source-host approval and validates the HTTP 206 response, Content-Range and representation validator before appending bytes. Progress is reported for resumed transfers too.
-- Cancel signals the active request's cancellation token. The Core queue transitions to Cancelled and committed resumable bytes remain available only during the current app session.
+- Cancel signals the active request's cancellation token. The Core queue transitions to Cancelled and deletes partial bytes and metadata immediately. Pause is the only action that preserves validated checkpoints for same-session resume.
 - Each app launch creates a unique GUID-named partial-download directory in private session storage and holds an exclusive session marker while running. At startup, recognized old session directories whose marker is no longer locked are cleaned up; active sessions and unrecognized directories are left untouched. Normal shutdown removes the current session directory.
 - Completed files are saved under the user's Documents/Dark Downloader directory.
 - The current per-file size limit is 10 GiB.
