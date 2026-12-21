@@ -174,54 +174,39 @@ public sealed class SafeDownloadWriter
 
     private (string Name, string Path) PublishWithoutOverwrite(string temporaryPath, string safeName)
     {
-        var candidate = TryReserveFinalPath(safeName)
-            ?? throw new IOException("Could not reserve a unique destination filename.");
-
-        try
-        {
-            // The destination was atomically created by this writer as a
-            // reservation. Replacing only that reservation avoids the
-            // check-then-move race between concurrent publishers.
-            File.Move(temporaryPath, candidate.Path, overwrite: true);
-            return candidate;
-        }
-        catch
-        {
-            TryDelete(candidate.Path);
-            throw;
-        }
-    }
-
-    private (string Name, string Path)? TryReserveFinalPath(string safeName)
-    {
         var stem = Path.GetFileNameWithoutExtension(safeName);
         var extension = Path.GetExtension(safeName);
+        var prefix = _rootDirectory.EndsWith(Path.DirectorySeparatorChar)
+            ? _rootDirectory
+            : _rootDirectory + Path.DirectorySeparatorChar;
+
         for (var index = 0; index < 10_000; index++)
         {
             var candidate = index == 0 ? safeName : $"{stem} ({index}){extension}";
             var fullPath = Path.GetFullPath(Path.Combine(_rootDirectory, candidate));
-            var prefix = _rootDirectory.EndsWith(Path.DirectorySeparatorChar)
-                ? _rootDirectory
-                : _rootDirectory + Path.DirectorySeparatorChar;
             if (!fullPath.StartsWith(prefix, OperatingSystem.IsWindows()
                     ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
                 throw new IOException("Resolved destination escaped the selected directory.");
 
             try
             {
-                using (new FileStream(fullPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-                {
-                    SetPrivateFilePermissions(fullPath);
-                }
+                // The same-directory move is atomic and does not overwrite an
+                // existing destination. A competing publisher simply wins this
+                // candidate and this writer advances to the next suffix.
+                File.Move(temporaryPath, fullPath, overwrite: false);
                 return (candidate, fullPath);
             }
             catch (IOException) when (File.Exists(fullPath) || Directory.Exists(fullPath))
             {
-                // Another publisher already reserved this candidate.
+                // Another download already published this name.
+            }
+            catch (UnauthorizedAccessException) when (File.Exists(fullPath) || Directory.Exists(fullPath))
+            {
+                // Windows may report an access error for a concurrent collision.
             }
         }
 
-        return null;
+        throw new IOException("Could not reserve a unique destination filename.");
     }
 
     private static void SetPrivateFilePermissions(string path)
