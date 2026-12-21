@@ -168,10 +168,13 @@ public partial class MainWindow : Window
         }
         catch (OperationCanceledException)
         {
+            var finalStatus = _queue.Get(requestId).Status;
             ReplaceRow(_queue.Get(requestId));
-            ProgressText.Text = "Transfer interrupted. Saved bytes remain available during this app session.";
-            StatusText.Text = _queue.Get(requestId).Status == DownloadStatus.Paused
-                ? "Download paused." : "Download cancelled.";
+            ProgressText.Text = finalStatus == DownloadStatus.Paused
+                ? "Validated bytes remain available for resume during this app session."
+                : "Partial data removed.";
+            StatusText.Text = finalStatus == DownloadStatus.Paused
+                ? "Download paused." : "Download cancelled; partial data deleted.";
         }
         catch (Exception ex)
         {
