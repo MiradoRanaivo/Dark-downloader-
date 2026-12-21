@@ -170,6 +170,74 @@ public sealed class DownloadEngineCancellationTests
     }
 
     [Fact]
+    public async Task PausingAfterCheckpointPreservesPausedStateAndAllowsValidatedResume()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "darkdl-tests", Guid.NewGuid().ToString("N"));
+        var partialRoot = Path.Combine(Path.GetTempPath(), "darkdl-tests-state", Guid.NewGuid().ToString("N"));
+        var queue = new DownloadQueue();
+        var approvals = new AllowList();
+        var request = queue.Submit("https://media.example/file");
+        queue.Approve(request.Id, approvals);
+        var stream = new PartialThenBlockingReadStream();
+        var partialStore = new PartialDownloadStore(partialRoot);
+        var firstEngine = new DownloadEngine(
+            queue, approvals, new PartialThenBlockingTransport(stream), NetworkRoutePolicy.Direct(),
+            new SafeDownloadWriter(root), maximumBytes: 1024, partialStore: partialStore);
+
+        try
+        {
+            using var cancellation = new CancellationTokenSource();
+            var download = firstEngine.DownloadAsync(request.Id, cancellation.Token);
+            await stream.BlockedRead.WaitAsync(TimeSpan.FromSeconds(5));
+
+            queue.Pause(request.Id);
+            cancellation.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => download);
+
+            Assert.Equal(DownloadStatus.Paused, queue.Get(request.Id).Status);
+            var partial = await partialStore.LoadAsync(request.Id);
+            Assert.NotNull(partial);
+            Assert.Equal(3, partial.BytesReceived);
+
+            IReadOnlyDictionary<string, IReadOnlyList<string>> headers =
+                new Dictionary<string, IReadOnlyList<string>>(StringComparer.OrdinalIgnoreCase)
+                {
+                    ["Content-Range"] = new[] { "bytes 3-5/128" },
+                    ["Content-Length"] = new[] { "3" },
+                    ["ETag"] = new[] { "\"revision-1\"" }
+                };
+            var response = new OutboundResponse(HttpStatusCode.PartialContent, request.Source, headers,
+                new MemoryStream(new byte[] { 4, 5, 6 }));
+            var resumeEngine = new DownloadEngine(
+                queue, approvals, new SingleResponseTransport(response), NetworkRoutePolicy.Direct(),
+                new SafeDownloadWriter(root), maximumBytes: 1024, partialStore: partialStore);
+
+            var stored = await resumeEngine.ResumeAsync(request.Id, partialStore);
+
+            Assert.Equal(DownloadStatus.Completed, queue.Get(request.Id).Status);
+            Assert.Equal(new byte[] { 1, 2, 3, 4, 5, 6 }, await File.ReadAllBytesAsync(stored.FullPath));
+            Assert.Null(await partialStore.LoadAsync(request.Id));
+        }
+        finally
+        {
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+            if (Directory.Exists(partialRoot)) Directory.Delete(partialRoot, recursive: true);
+        }
+    }
+
+    private sealed class SingleResponseTransport(OutboundResponse response) : IOutboundTransport
+    {
+        public Task<OutboundResponse> SendAsync(
+            OutboundRequest request,
+            NetworkRoutePolicy route,
+            CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return Task.FromResult(response);
+        }
+    }
+
+    [Fact]
     public async Task CancellationWhileConnectingMarksRequestCancelledWithoutCreatingFiles()
     {
         var root = Path.Combine(Path.GetTempPath(), "darkdl-tests", Guid.NewGuid().ToString("N"));
