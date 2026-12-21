@@ -127,7 +127,7 @@ public sealed class PartialDownloadStoreTests
     }
 
     [Fact]
-    public async Task RollsBackShortResponseWithoutCorruptingExistingPartial()
+    public async Task PreservesCheckpointedBytesFromShortValidatedResponse()
     {
         var root = Path.Combine(Path.GetTempPath(), "darkdl-partial", Guid.NewGuid().ToString("N"));
         var id = Guid.NewGuid();
@@ -142,8 +142,10 @@ public sealed class PartialDownloadStoreTests
             await Assert.ThrowsAsync<EndOfStreamException>(() => store.AppendValidatedAsync(
                 state, new ValidatedContentRange(3, 5, 6), new MemoryStream(new byte[] { 4, 5 }), 100));
 
-            Assert.Equal(3, new FileInfo(store.GetPartialPath(id)).Length);
-            Assert.Equal(3, (await store.LoadAsync(id))!.BytesReceived);
+            Assert.Equal(5, new FileInfo(store.GetPartialPath(id)).Length);
+            Assert.Equal(5, (await store.LoadAsync(id))!.BytesReceived);
+            Assert.Equal(new byte[] { 1, 2, 3, 4, 5 },
+                await File.ReadAllBytesAsync(store.GetPartialPath(id)));
         }
         finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
     }
