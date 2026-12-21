@@ -91,6 +91,26 @@ public sealed class SafeDownloadWriterTests
     }
 
     [Theory]
+    [InlineData(5L)]
+    [InlineData(3L)]
+    public async Task RejectsBodyWhoseLengthDoesNotMatchDeclaredContentLength(long declaredLength)
+    {
+        var root = Path.Combine(Path.GetTempPath(), "darkdl-tests", Guid.NewGuid().ToString("N"));
+        try
+        {
+            await using var input = new MemoryStream(new byte[] { 1, 2, 3, 4 });
+            await Assert.ThrowsAsync<InvalidDataException>(() =>
+                new SafeDownloadWriter(root).WriteAsync(
+                    input, "incomplete.bin", 100, totalBytes: declaredLength));
+
+            Assert.Empty(Directory.EnumerateFiles(root));
+        }
+        finally
+        {
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
+    }
+    [Theory]
     [InlineData("../escape.txt", ".._escape.txt")]
     [InlineData("folder\\secret.txt", "folder_secret.txt")]
     [InlineData("CON.txt", "_CON.txt")]
