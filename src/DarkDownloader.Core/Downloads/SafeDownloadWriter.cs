@@ -70,6 +70,12 @@ public sealed class SafeDownloadWriter
                 digest = Convert.ToHexString(hash.GetHashAndReset()).ToLowerInvariant();
             }
 
+            // A declared Content-Length is part of the response integrity contract.
+            // Never publish a file when the body ended early or exceeded that length.
+            if (totalBytes.HasValue && total != totalBytes.Value)
+                throw new InvalidDataException(
+                    $"Downloaded byte count ({total}) does not match Content-Length ({totalBytes.Value}).");
+
             var (finalName, finalPath) = PublishWithoutOverwrite(temporaryPath, safeName);
             return new StoredDownload(finalName, finalPath, total, digest);
         }
