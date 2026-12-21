@@ -69,19 +69,17 @@ public sealed class SessionDirectoryLease : IDisposable
 
             try
             {
-                using var marker = new FileStream(markerPath, FileMode.Open, FileAccess.ReadWrite,
-                    FileShare.None, 1, FileOptions.None);
-
-                // Delete while holding the exclusive marker. If another
-                // cleanup races, it cannot acquire this marker concurrently.
-                foreach (var file in Directory.EnumerateFiles(candidate))
+                using (var marker = new FileStream(markerPath, FileMode.Open, FileAccess.ReadWrite,
+                    FileShare.None, 1, FileOptions.None))
                 {
-                    if (!string.Equals(Path.GetFileName(file), MarkerName, StringComparison.Ordinal))
-                        File.Delete(file);
+                    foreach (var file in Directory.EnumerateFiles(candidate))
+                    {
+                        if (!string.Equals(Path.GetFileName(file), MarkerName, StringComparison.Ordinal))
+                            File.Delete(file);
+                    }
+                    foreach (var directory in Directory.EnumerateDirectories(candidate))
+                        Directory.Delete(directory, recursive: true);
                 }
-                foreach (var directory in Directory.EnumerateDirectories(candidate))
-                    Directory.Delete(directory, recursive: true);
-
             }
             catch (IOException)
             {
@@ -94,9 +92,8 @@ public sealed class SessionDirectoryLease : IDisposable
                 continue;
             }
 
-            // Release the exclusive marker before deleting it (required on
-            // Windows). The directory is uniquely named and only stale sessions
-            // are considered, so a competing cleanup will simply retry safely.
+            // The exclusive marker is released before deletion because Windows
+            // does not permit deleting an open file without delete sharing.
             try
             {
                 File.Delete(markerPath);
@@ -104,17 +101,6 @@ public sealed class SessionDirectoryLease : IDisposable
             }
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
-            }
-            catch (IOException)
-            {
-                // A live session or an inaccessible/inconsistent directory is
-                // left untouched; cleanup must never block app startup.
-                continue;
-            }
-            catch (UnauthorizedAccessException)
-            {
-                continue;
-            }
         }
     }
 
