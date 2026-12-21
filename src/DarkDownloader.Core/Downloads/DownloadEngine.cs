@@ -137,7 +137,8 @@ public sealed class DownloadEngine
     public async Task<StoredDownload> ResumeAsync(
         Guid requestId,
         PartialDownloadStore partialStore,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        IProgress<DownloadProgress>? progress = null)
     {
         ArgumentNullException.ThrowIfNull(partialStore);
         _queue.PrepareResume(requestId, _approvedSources);
@@ -162,6 +163,7 @@ public sealed class DownloadEngine
                     partialStore.GetPartialPath(requestId), state.FileName,
                     state.TotalBytes, _maximumBytes, cancellationToken).ConfigureAwait(false);
                 partialStore.Delete(requestId);
+                progress?.Report(new DownloadProgress(state.BytesReceived, state.TotalBytes));
                 _queue.Complete(requestId, completed.FileName);
                 return completed;
             }
@@ -195,6 +197,7 @@ public sealed class DownloadEngine
                 _queue.MarkDownloading(requestId);
                 state = await partialStore.AppendValidatedAsync(
                     state, range, response.Content, _maximumBytes, cancellationToken).ConfigureAwait(false);
+                progress?.Report(new DownloadProgress(state.BytesReceived, state.TotalBytes));
                 if (state.BytesReceived != state.TotalBytes)
                     throw new EndOfStreamException("The resumed transfer did not complete the stored representation.");
 
