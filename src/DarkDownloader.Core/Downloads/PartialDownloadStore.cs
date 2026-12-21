@@ -104,7 +104,6 @@ public sealed class PartialDownloadStore
         IProgress<DownloadProgress>? progress = null)
     {
         ArgumentNullException.ThrowIfNull(state);
-        await using var requestLock = await AcquireRequestLockAsync(state.RequestId, cancellationToken).ConfigureAwait(false);
         ArgumentNullException.ThrowIfNull(range);
         ArgumentNullException.ThrowIfNull(responseContent);
         if (!responseContent.CanRead) throw new ArgumentException("Response stream must be readable.", nameof(responseContent));
@@ -114,67 +113,64 @@ public sealed class PartialDownloadStore
         if (range.Length > maximumBytes - state.BytesReceived)
             throw new InvalidDataException("Partial download exceeds the configured size limit.");
 
-        var diskState = await LoadCoreAsync(state.RequestId, cancellationToken).ConfigureAwait(false)
+        await using var requestLock = await AcquireRequestLockAsync(state.RequestId, cancellationToken).ConfigureAwait(false);
+        var current = await LoadCoreAsync(state.RequestId, cancellationToken).ConfigureAwait(false)
             ?? throw new InvalidDataException("Partial download state no longer exists.");
-        if (diskState != state)
+        if (current != state)
             throw new InvalidDataException("Partial download state is stale; reload it before appending.");
 
         var partPath = GetPartialPath(state.RequestId);
         EnsureNotSymbolicLink(partPath);
-        var currentLength = File.Exists(partPath) ? new FileInfo(partPath).Length : -1;
-        if (currentLength != state.BytesReceived)
+        if (!File.Exists(partPath) || new FileInfo(partPath).Length != state.BytesReceived)
             throw new InvalidDataException("Partial file length does not match its metadata.");
 
-        long copied = 0;
-        try
+        long receivedFromResponse = 0;
+        var buffer = new byte[64 * 1024];
+        await using var destination = new FileStream(partPath, FileMode.Append, FileAccess.Write,
+            FileShare.None, buffer.Length, FileOptions.Asynchronous | FileOptions.SequentialScan);
+
+        while (receivedFromResponse < range.Length)
         {
-            await using (var destination = new FileStream(partPath, FileMode.Append, FileAccess.Write,
-                FileShare.None, 64 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan))
+            var read = await responseContent.ReadAsync(
+                buffer.AsMemory(0, (int)Math.Min(buffer.Length, range.Length - receivedFromResponse)),
+                cancellationToken).ConfigureAwait(false);
+            if (read == 0)
+                throw new EndOfStreamException("Server sent fewer bytes than the validated Content-Range.");
+            if (read > range.Length - receivedFromResponse)
+                throw new InvalidDataException("Server sent more bytes than the validated Content-Range.");
+
+            var previousBytes = current.BytesReceived;
+            try
             {
-                var buffer = new byte[64 * 1024];
-                while (true)
+                await destination.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
+                await destination.FlushAsync(CancellationToken.None).ConfigureAwait(false);
+                var updated = current with
                 {
-                    var read = await responseContent.ReadAsync(buffer.AsMemory(), cancellationToken).ConfigureAwait(false);
-                    if (read == 0) break;
-                    if (read > range.Length - copied)
-                        throw new InvalidDataException("Server sent more bytes than the validated Content-Range.");
-                    await destination.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
-                    copied += read;
-                    try { progress?.Report(new DownloadProgress(state.BytesReceived + copied, state.TotalBytes)); }
-                    catch { /* Progress observers must not affect transfer integrity. */ }
-                }
-                await destination.FlushAsync(cancellationToken).ConfigureAwait(false);
+                    BytesReceived = checked(previousBytes + read),
+                    UpdatedAt = DateTimeOffset.UtcNow
+                };
+                await SaveMetadataAsync(updated, CancellationToken.None).ConfigureAwait(false);
+                current = updated;
+                receivedFromResponse += read;
+            }
+            catch
+            {
+                destination.SetLength(previousBytes);
+                await destination.FlushAsync(CancellationToken.None).ConfigureAwait(false);
+                throw;
             }
 
-            if (copied != range.Length)
-                throw new EndOfStreamException("Server sent fewer bytes than the validated Content-Range.");
-        }
-        catch
-        {
-            // Roll back any bytes from an interrupted or malformed response so
-            // the on-disk length remains equal to the last committed metadata.
-            await using var rollback = new FileStream(partPath, FileMode.Open, FileAccess.Write,
-                FileShare.None, 1, FileOptions.Asynchronous);
-            rollback.SetLength(state.BytesReceived);
-            await rollback.FlushAsync(CancellationToken.None).ConfigureAwait(false);
-            throw;
+            try { progress?.Report(new DownloadProgress(current.BytesReceived, current.TotalBytes)); }
+            catch { /* Progress observers must not affect transfer integrity. */ }
         }
 
-        var updated = state with { BytesReceived = checked(state.BytesReceived + copied), UpdatedAt = DateTimeOffset.UtcNow };
-        try
-        {
-            await SaveMetadataAsync(updated, cancellationToken).ConfigureAwait(false);
-            return updated;
-        }
-        catch
-        {
-            // Keep data and metadata in sync if committing the new metadata fails.
-            await using var rollback = new FileStream(partPath, FileMode.Open, FileAccess.Write,
-                FileShare.None, 1, FileOptions.Asynchronous);
-            rollback.SetLength(state.BytesReceived);
-            await rollback.FlushAsync(CancellationToken.None).ConfigureAwait(false);
-            throw;
-        }
+        // A 206 body must contain exactly the advertised range, not merely a
+        // valid prefix. Check for an extra byte before accepting the response.
+        var extra = new byte[1];
+        if (await responseContent.ReadAsync(extra.AsMemory(), cancellationToken).ConfigureAwait(false) != 0)
+            throw new InvalidDataException("Server sent more bytes than the validated Content-Range.");
+
+        return current;
     }
 
     /// <summary>
