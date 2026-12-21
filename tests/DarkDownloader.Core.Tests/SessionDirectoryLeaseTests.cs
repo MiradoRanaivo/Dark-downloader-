@@ -83,4 +83,96 @@ public sealed class SessionDirectoryLeaseTests
                 Directory.Delete(root, recursive: true);
         }
     }
+
+    [Fact]
+    public void CleanupSkipsSessionDirectoryThatIsSymbolicLink()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var root = Path.Combine(Path.GetTempPath(), "darkdl-session-tests", Guid.NewGuid().ToString("N"));
+        var target = Path.Combine(Path.GetTempPath(), "darkdl-session-target-" + Guid.NewGuid().ToString("N"));
+        var link = Path.Combine(root, Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        Directory.CreateDirectory(target);
+        File.WriteAllText(Path.Combine(target, ".darkdl-session-lock"), string.Empty);
+        var targetData = Path.Combine(target, "keep.txt");
+        File.WriteAllText(targetData, "outside session root");
+        Directory.CreateSymbolicLink(link, target);
+
+        try
+        {
+            SessionDirectoryLease.CleanupOrphanedSessions(root);
+
+            Assert.True(Directory.Exists(link));
+            Assert.Equal("outside session root", File.ReadAllText(targetData));
+            Assert.True(File.Exists(Path.Combine(target, ".darkdl-session-lock")));
+        }
+        finally
+        {
+            if (Directory.Exists(link)) Directory.Delete(link, recursive: false);
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+            if (Directory.Exists(target)) Directory.Delete(target, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void CleanupLeavesSessionContainingNestedSymbolicLinkUntouched()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var root = Path.Combine(Path.GetTempPath(), "darkdl-session-tests", Guid.NewGuid().ToString("N"));
+        var target = Path.Combine(Path.GetTempPath(), "darkdl-session-target-" + Guid.NewGuid().ToString("N"));
+        var stale = Path.Combine(root, Guid.NewGuid().ToString("N"));
+        var link = Path.Combine(stale, "nested-link");
+        Directory.CreateDirectory(stale);
+        Directory.CreateDirectory(target);
+        File.WriteAllText(Path.Combine(stale, ".darkdl-session-lock"), string.Empty);
+        var targetData = Path.Combine(target, "keep.txt");
+        File.WriteAllText(targetData, "outside session root");
+        Directory.CreateSymbolicLink(link, target);
+
+        try
+        {
+            SessionDirectoryLease.CleanupOrphanedSessions(root);
+
+            Assert.True(Directory.Exists(stale));
+            Assert.True(Directory.Exists(link));
+            Assert.Equal("outside session root", File.ReadAllText(targetData));
+        }
+        finally
+        {
+            if (Directory.Exists(link)) Directory.Delete(link, recursive: false);
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+            if (Directory.Exists(target)) Directory.Delete(target, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void DisposeLeavesSessionContainingSymbolicLinkUntouched()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var root = Path.Combine(Path.GetTempPath(), "darkdl-session-tests", Guid.NewGuid().ToString("N"));
+        var target = Path.Combine(Path.GetTempPath(), "darkdl-session-target-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        Directory.CreateDirectory(target);
+        var targetData = Path.Combine(target, "keep.txt");
+        File.WriteAllText(targetData, "outside session root");
+        var session = SessionDirectoryLease.Create(root);
+        var link = Path.Combine(session.DirectoryPath, "nested-link");
+        Directory.CreateSymbolicLink(link, target);
+
+        try
+        {
+            session.Dispose();
+
+            Assert.True(Directory.Exists(session.DirectoryPath));
+            Assert.True(Directory.Exists(link));
+            Assert.Equal("outside session root", File.ReadAllText(targetData));
+        }
+        finally
+        {
+            if (Directory.Exists(link)) Directory.Delete(link, recursive: false);
+            if (Directory.Exists(session.DirectoryPath)) Directory.Delete(session.DirectoryPath, recursive: true);
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+            if (Directory.Exists(target)) Directory.Delete(target, recursive: true);
+        }
+    }
 }

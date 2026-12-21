@@ -231,6 +231,72 @@ public sealed class PartialDownloadStoreTests
         }
         finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
     }
+
+    [Fact]
+    public async Task DeleteRemovesPartialPathReplacedByDirectorySymbolicLinkWithoutTouchingTarget()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var root = Path.Combine(Path.GetTempPath(), "darkdl-partial", Guid.NewGuid().ToString("N"));
+        var target = Path.Combine(Path.GetTempPath(), "darkdl-partial-target-" + Guid.NewGuid().ToString("N"));
+        var id = Guid.NewGuid();
+        Directory.CreateDirectory(target);
+        var targetData = Path.Combine(target, "keep.txt");
+        await File.WriteAllTextAsync(targetData, "outside partial store");
+
+        try
+        {
+            var store = new PartialDownloadStore(root);
+            await store.CreateAsync(id, "media.example", "archive.bin", 6,
+                new ResumeValidator("ETag", "\"revision-1\""));
+            var partialPath = store.GetPartialPath(id);
+            File.Delete(partialPath);
+            Directory.CreateSymbolicLink(partialPath, target);
+
+            store.Delete(id);
+
+            Assert.False(Directory.Exists(partialPath));
+            Assert.False(File.Exists(partialPath));
+            Assert.Equal("outside partial store", await File.ReadAllTextAsync(targetData));
+        }
+        finally
+        {
+            var partialPath = Path.Combine(root, $".darkdl-{id:N}.part");
+            if (Directory.Exists(partialPath)) Directory.Delete(partialPath, recursive: false);
+            if (Directory.Exists(root)) Directory.Delete(root, true);
+            if (Directory.Exists(target)) Directory.Delete(target, true);
+        }
+    }
+
+    [Fact]
+    public async Task DeleteRemovesPartialFileSymbolicLinkWithoutDeletingItsTarget()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var root = Path.Combine(Path.GetTempPath(), "darkdl-partial", Guid.NewGuid().ToString("N"));
+        var target = Path.Combine(Path.GetTempPath(), "darkdl-partial-target-" + Guid.NewGuid().ToString("N"));
+        var id = Guid.NewGuid();
+        await File.WriteAllTextAsync(target, "outside partial store");
+
+        try
+        {
+            var store = new PartialDownloadStore(root);
+            await store.CreateAsync(id, "media.example", "archive.bin", 6,
+                new ResumeValidator("ETag", "\"revision-1\""));
+            var partialPath = store.GetPartialPath(id);
+            File.Delete(partialPath);
+            File.CreateSymbolicLink(partialPath, target);
+
+            store.Delete(id);
+
+            Assert.False(File.Exists(partialPath));
+            Assert.Equal("outside partial store", await File.ReadAllTextAsync(target));
+        }
+        finally
+        {
+            if (Directory.Exists(root)) Directory.Delete(root, true);
+            if (File.Exists(target)) File.Delete(target);
+        }
+    }
+
     [Fact]
     public async Task ConcurrentAppendsUsingSameStateCannotBothCommit()
     {

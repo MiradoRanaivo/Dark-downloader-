@@ -38,8 +38,7 @@ public sealed class SessionDirectoryLease : IDisposable
         }
         catch
         {
-            if (Directory.Exists(sessionPath))
-                Directory.Delete(sessionPath, recursive: true);
+            TryDeletePlainSessionDirectory(sessionPath);
             throw;
         }
     }
@@ -61,6 +60,7 @@ public sealed class SessionDirectoryLease : IDisposable
         var cleanupLockPath = Path.Combine(root, ".darkdl-cleanup-lock");
         try
         {
+            EnsureNotLinkOrReparsePoint(cleanupLockPath);
             cleanupLock = new FileStream(cleanupLockPath, FileMode.OpenOrCreate,
                 FileAccess.ReadWrite, FileShare.None, 1, FileOptions.None);
             if (OperatingSystem.IsLinux())
@@ -77,11 +77,11 @@ public sealed class SessionDirectoryLease : IDisposable
                 if (!Guid.TryParseExact(name, "N", out _))
                     continue;
 
+                if (!IsPlainSessionDirectory(candidate))
+                    continue;
+
                 var markerPath = Path.Combine(candidate, MarkerName);
-                var markerInfo = new FileInfo(markerPath);
-                markerInfo.Refresh();
-                if (!markerInfo.Exists || markerInfo.LinkTarget is not null ||
-                    (markerInfo.Attributes & FileAttributes.ReparsePoint) != 0)
+                if (!File.Exists(markerPath) || IsLinkOrReparsePoint(markerPath))
                     continue;
 
                 try
@@ -89,13 +89,14 @@ public sealed class SessionDirectoryLease : IDisposable
                     using (var marker = new FileStream(markerPath, FileMode.Open, FileAccess.ReadWrite,
                         FileShare.None, 1, FileOptions.None))
                     {
+                        if (!IsPlainSessionDirectory(candidate))
+                            continue;
+
                         foreach (var file in Directory.EnumerateFiles(candidate))
                         {
                             if (!string.Equals(Path.GetFileName(file), MarkerName, StringComparison.Ordinal))
                                 File.Delete(file);
                         }
-                        foreach (var directory in Directory.EnumerateDirectories(candidate))
-                            Directory.Delete(directory, recursive: true);
                     }
                 }
                 catch (IOException)
@@ -113,8 +114,11 @@ public sealed class SessionDirectoryLease : IDisposable
                 // does not permit deleting an open file without delete sharing.
                 try
                 {
+                    if (!IsPlainSessionDirectory(candidate))
+                        continue;
                     File.Delete(markerPath);
-                    Directory.Delete(candidate, recursive: false);
+                    if (Directory.Exists(candidate))
+                        Directory.Delete(candidate, recursive: false);
                 }
                 catch (IOException) { }
                 catch (UnauthorizedAccessException) { }
@@ -127,7 +131,57 @@ public sealed class SessionDirectoryLease : IDisposable
         if (_disposed) return;
         _disposed = true;
         _lock.Dispose();
-        if (Directory.Exists(DirectoryPath))
-            Directory.Delete(DirectoryPath, recursive: true);
+        TryDeletePlainSessionDirectory(DirectoryPath);
+    }
+
+    private static bool TryDeletePlainSessionDirectory(string path)
+    {
+        try
+        {
+            if (!IsPlainSessionDirectory(path))
+                return false;
+
+            foreach (var file in Directory.EnumerateFiles(path))
+            {
+                if (IsLinkOrReparsePoint(file))
+                    return false;
+            }
+
+            foreach (var file in Directory.EnumerateFiles(path))
+                File.Delete(file);
+            Directory.Delete(path, recursive: false);
+            return true;
+        }
+        catch (IOException) { return false; }
+        catch (UnauthorizedAccessException) { return false; }
+    }
+
+    private static bool IsPlainSessionDirectory(string path)
+    {
+        try
+        {
+            if (!Directory.Exists(path) || IsLinkOrReparsePoint(path))
+                return false;
+
+            // Session contents are flat. Nested directories are unexpected and
+            // are never traversed or recursively deleted.
+            return !Directory.EnumerateDirectories(path).Any();
+        }
+        catch (IOException) { return false; }
+        catch (UnauthorizedAccessException) { return false; }
+    }
+
+    private static bool IsLinkOrReparsePoint(string path)
+    {
+        FileSystemInfo info = new DirectoryInfo(path);
+        info.Refresh();
+        return info.LinkTarget is not null ||
+            (info.Exists && (info.Attributes & FileAttributes.ReparsePoint) != 0);
+    }
+
+    private static void EnsureNotLinkOrReparsePoint(string path)
+    {
+        if (IsLinkOrReparsePoint(path))
+            throw new System.Security.SecurityException("Session storage must not contain links or reparse points.");
     }
 }
