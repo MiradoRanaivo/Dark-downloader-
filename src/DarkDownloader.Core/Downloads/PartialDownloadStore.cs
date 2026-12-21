@@ -140,6 +140,8 @@ public sealed class PartialDownloadStore
                         throw new InvalidDataException("Server sent more bytes than the validated Content-Range.");
                     await destination.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
                     copied += read;
+                    try { progress?.Report(new DownloadProgress(state.BytesReceived + copied, state.TotalBytes)); }
+                    catch { /* Progress observers must not affect transfer integrity. */ }
                 }
                 await destination.FlushAsync(cancellationToken).ConfigureAwait(false);
             }
@@ -162,7 +164,6 @@ public sealed class PartialDownloadStore
         try
         {
             await SaveMetadataAsync(updated, cancellationToken).ConfigureAwait(false);
-            progress?.Report(new DownloadProgress(updated.BytesReceived, updated.TotalBytes));
             return updated;
         }
         catch
