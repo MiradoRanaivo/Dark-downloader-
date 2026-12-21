@@ -22,7 +22,7 @@ Cross-platform Avalonia desktop shell for Windows and Linux.
 
 ## Deliberate limitations
 - Tor external and managed modes are not yet exposed in the UI. There is no silent direct fallback.
-- Pause, resume UI, concurrency controls, and a persistent download history are not implemented.
+- Pause, resume UI, concurrency controls, and a persistent download history are not implemented. Core resume is available to callers that still hold the in-memory queue and matching partial store during the current session.
 - The app currently supports public HTTPS downloads only; HTTP and onion destinations are not enabled by this UI.
 - Direct transport DNS/IP pinning and the filesystem writer still require broader adversarial testing on Windows and Linux.
 - No OS-level kill switch is implemented. Do not interpret Direct mode as providing Tor-style anonymity or firewall leak protection.
