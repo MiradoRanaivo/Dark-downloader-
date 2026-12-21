@@ -36,6 +36,34 @@ public sealed class SessionDirectoryLeaseTests
     }
 
     [Fact]
+    public void CleanupSkipsWhenAnotherProcessOwnsCleanupLock()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "darkdl-session-tests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var stale = Path.Combine(root, Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(stale);
+        File.WriteAllText(Path.Combine(stale, ".darkdl-session-lock"), string.Empty);
+        var cleanupLockPath = Path.Combine(root, ".darkdl-cleanup-lock");
+
+        try
+        {
+            using (new FileStream(cleanupLockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite,
+                FileShare.None))
+            {
+                SessionDirectoryLease.CleanupOrphanedSessions(root);
+                Assert.True(Directory.Exists(stale));
+            }
+
+            SessionDirectoryLease.CleanupOrphanedSessions(root);
+            Assert.False(Directory.Exists(stale));
+        }
+        finally
+        {
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
     public void CleanupIgnoresDirectoriesWithoutSessionMarker()
     {
         var root = Path.Combine(Path.GetTempPath(), "darkdl-session-tests", Guid.NewGuid().ToString("N"));
