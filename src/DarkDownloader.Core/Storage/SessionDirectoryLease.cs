@@ -46,7 +46,7 @@ public sealed class SessionDirectoryLease : IDisposable
 
     /// <summary>
     /// Removes only recognized session directories whose marker can be opened
-    /// exclusively. Active sessions hold that marker with FileShare.None.
+    /// exclusively. Active sessions hold that marker with delete-only sharing, which denies competing read/write opens.
     /// Unrecognized directories and malformed names are deliberately ignored.
     /// </summary>
     public static void CleanupOrphanedSessions(string sessionsRoot)
