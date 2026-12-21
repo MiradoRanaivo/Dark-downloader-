@@ -284,6 +284,11 @@ public sealed class PartialDownloadStore
         return state;
     }
 
+    /// <summary>Indicates whether both files for a partial transfer are present.</summary>
+    /// <remarks>This is a UI hint only; LoadAsync performs full integrity and link validation.</remarks>
+    public bool HasPartial(Guid requestId) =>
+        File.Exists(GetPartialPath(requestId)) && File.Exists(GetMetadataPath(requestId));
+
     public void Delete(Guid requestId)
     {
         using var requestLock = AcquireRequestLock(requestId);
