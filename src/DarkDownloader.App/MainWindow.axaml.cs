@@ -22,6 +22,7 @@ public partial class MainWindow : Window
     private readonly ObservableCollection<QueueRow> _rows = new();
     private CancellationTokenSource? _activeDownload;
     private Guid? _activeRequestId;
+    private bool _isClosing;
 
     public MainWindow()
     {
@@ -34,8 +35,11 @@ public partial class MainWindow : Window
         QueueList.ItemsSource = _rows;
         Closed += (_, _) =>
         {
-            _activeDownload?.Cancel();
-            _runtime.Dispose();
+            _isClosing = true;
+            if (_activeDownload is not null)
+                _activeDownload.Cancel();
+            else
+                _runtime.Dispose();
         };
     }
 
@@ -157,7 +161,7 @@ public partial class MainWindow : Window
         catch (OperationCanceledException)
         {
             ReplaceRow(_queue.Get(selected.Id));
-            ProgressText.Text = "Download cancelled. Temporary data was discarded.";
+            ProgressText.Text = "Download cancelled. Any resumable data is kept only until this app session ends.";
             StatusText.Text = "Download cancelled.";
         }
         catch (Exception ex)
@@ -172,6 +176,7 @@ public partial class MainWindow : Window
                 _activeDownload = null;
             _activeRequestId = null;
             downloadCancellation.Dispose();
+            if (_isClosing) _runtime.Dispose();
             UpdateSelectionButtons();
         }
     }
