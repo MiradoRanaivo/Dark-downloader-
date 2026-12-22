@@ -42,3 +42,32 @@ jobs:
             **/TestResults/**/*.trx
             **/TestResults/**/*.xml
           if-no-files-found: warn
+      - name: Summarize failed tests
+        if: always()
+        shell: pwsh
+        run: |
+          $trxFiles = Get-ChildItem -Recurse -File -Filter '*.trx'
+          if ($trxFiles.Count -eq 0) {
+            Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value '### Test results'
+            Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value 'No TRX file found.'
+            exit 0
+          }
+          $failedCount = 0
+          Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value '### Failed tests'
+          foreach ($trx in $trxFiles) {
+            [xml]$xml = Get-Content -Raw $trx.FullName
+            $ns = New-Object System.Xml.XmlNamespaceManager($xml.NameTable)
+            $ns.AddNamespace('t', $xml.DocumentElement.NamespaceURI)
+            $failed = $xml.SelectNodes('//t:UnitTestResult[@outcome="Failed"]', $ns)
+            foreach ($test in $failed) {
+              $failedCount++
+              $name = $test.testName
+              $message = ''
+              $output = $test.SelectSingleNode('t:Output/t:ErrorInfo/t:Message', $ns)
+              if ($output) { $message = ($output.InnerText -replace "`r?`n", ' ').Trim() }
+              Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "- $name — $message"
+            }
+          }
+          if ($failedCount -eq 0) {
+            Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value 'None.'
+          }
