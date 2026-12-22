@@ -33,3 +33,12 @@ jobs:
         run: dotnet build DarkDownloader.sln --configuration Release --no-restore
       - name: Test
         run: dotnet test DarkDownloader.sln --configuration Release --no-build --logger "trx;LogFileName=core-tests.trx"
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results-${{ matrix.os }}
+          path: |
+            **/TestResults/**/*.trx
+            **/TestResults/**/*.xml
+          if-no-files-found: warn
