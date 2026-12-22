@@ -196,7 +196,9 @@ public sealed class SessionDirectoryLeaseTests
         }
         finally
         {
-            if (Directory.Exists(root)) Directory.Delete(root, recursive: false);
+            // The root path is a directory symlink at this point. Recursive
+            // deletion removes the link itself without traversing its target.
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
             if (Directory.Exists(movedRoot)) Directory.Delete(movedRoot, recursive: true);
             if (Directory.Exists(outside)) Directory.Delete(outside, recursive: true);
         }
