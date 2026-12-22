@@ -35,7 +35,7 @@ jobs:
         run: dotnet test DarkDownloader.sln --configuration Release --no-build --logger "trx;LogFileName=core-tests.trx"
       - name: Publish Linux x64 application
         if: runner.os == 'Linux'
-        run: dotnet publish src/DarkDownloader.App/DarkDownloader.App.csproj --configuration Release --runtime linux-x64 --self-contained false --no-restore --output artifacts/linux-x64
+        run: dotnet publish src/DarkDownloader.App/DarkDownloader.App.csproj --configuration Release --runtime linux-x64 --self-contained false --output artifacts/linux-x64
       - name: Upload Linux x64 application
         if: runner.os == 'Linux'
         uses: actions/upload-artifact@v4
