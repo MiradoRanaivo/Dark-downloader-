@@ -23,7 +23,7 @@ public sealed record PartialDownloadState(
 /// directory. This is a persistence primitive only; callers must validate every
 /// HTTP 206 response with PartialContentValidator before appending any bytes.
 /// </summary>
-public sealed class PartialDownloadStore
+public sealed class PartialDownloadStore : IDisposable
 {
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -32,6 +32,8 @@ public sealed class PartialDownloadStore
     };
 
     private readonly string _root;
+    private readonly AnchoredDirectory _directory;
+    private bool _disposed;
 
     public PartialDownloadStore() : this(PrivateStateDirectory.ResolvePath()) { }
 
@@ -39,6 +41,14 @@ public sealed class PartialDownloadStore
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(directory);
         _root = PrivateStateDirectory.EnsureCreated(directory);
+        _directory = AnchoredDirectory.Open(_root);
+    }
+
+    internal PartialDownloadStore(string directory, AnchoredDirectory anchoredDirectory)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(directory);
+        _root = Path.GetFullPath(directory);
+        _directory = anchoredDirectory ?? throw new ArgumentNullException(nameof(anchoredDirectory));
     }
 
     public string GetPartialPath(Guid requestId) =>
@@ -62,7 +72,6 @@ public sealed class PartialDownloadStore
         if (totalBytes <= 0) throw new ArgumentOutOfRangeException(nameof(totalBytes));
 
         await using var requestLock = await AcquireRequestLockAsync(requestId, cancellationToken).ConfigureAwait(false);
-        EnsureRootIsNotLinkOrReparsePoint();
 
         var safeHost = host.Trim().ToLowerInvariant();
         if (safeHost.Contains('/') || safeHost.Contains('\\') || safeHost.Contains('@') ||
@@ -74,15 +83,12 @@ public sealed class PartialDownloadStore
 
         var partPath = GetPartialPath(requestId);
         var metadataPath = GetMetadataPath(requestId);
-        EnsureNotSymbolicLink(partPath);
-        EnsureNotSymbolicLink(metadataPath);
-        if (File.Exists(partPath) || File.Exists(metadataPath))
+        if (ContainsEntry(Path.GetFileName(metadataPath)))
             throw new IOException("A partial download with this request ID already exists.");
 
-        await using (var part = new FileStream(partPath, FileMode.CreateNew, FileAccess.Write,
-            FileShare.None, 1, FileOptions.Asynchronous))
+        await using (var part = _directory.OpenFile(Path.GetFileName(partPath), FileMode.CreateNew,
+            FileAccess.Write, FileShare.None, FileOptions.Asynchronous, 1))
         {
-            SetPrivateFilePermissions(partPath);
             await part.FlushAsync(cancellationToken).ConfigureAwait(false);
         }
 
@@ -123,14 +129,17 @@ public sealed class PartialDownloadStore
             throw new InvalidDataException("Partial download state is stale; reload it before appending.");
 
         var partPath = GetPartialPath(state.RequestId);
-        EnsureNotSymbolicLink(partPath);
-        if (!File.Exists(partPath) || new FileInfo(partPath).Length != state.BytesReceived)
-            throw new InvalidDataException("Partial file length does not match its metadata.");
+        await using (var currentPart = _directory.OpenFile(Path.GetFileName(partPath), FileMode.Open,
+                         FileAccess.Read, FileShare.Read, bufferSize: 1))
+        {
+            if (currentPart.Length != state.BytesReceived)
+                throw new InvalidDataException("Partial file length does not match its metadata.");
+        }
 
         long receivedFromResponse = 0;
         var buffer = new byte[64 * 1024];
-        await using var destination = new FileStream(partPath, FileMode.Append, FileAccess.Write,
-            FileShare.None, buffer.Length, FileOptions.Asynchronous | FileOptions.SequentialScan);
+        await using var destination = _directory.OpenFile(Path.GetFileName(partPath), FileMode.Append,
+            FileAccess.Write, FileShare.None, FileOptions.Asynchronous | FileOptions.SequentialScan, buffer.Length);
 
         while (receivedFromResponse < range.Length)
         {
@@ -209,14 +218,17 @@ public sealed class PartialDownloadStore
             throw new InvalidDataException("Partial download state is stale; reload it before appending.");
 
         var partPath = GetPartialPath(state.RequestId);
-        EnsureNotSymbolicLink(partPath);
-        if (!File.Exists(partPath) || new FileInfo(partPath).Length != state.BytesReceived)
-            throw new InvalidDataException("Partial file length does not match its metadata.");
+        await using (var currentPart = _directory.OpenFile(Path.GetFileName(partPath), FileMode.Open,
+                         FileAccess.Read, FileShare.Read, bufferSize: 1))
+        {
+            if (currentPart.Length != state.BytesReceived)
+                throw new InvalidDataException("Partial file length does not match its metadata.");
+        }
 
         var current = state;
         var buffer = new byte[64 * 1024];
-        await using var destination = new FileStream(partPath, FileMode.Append, FileAccess.Write,
-            FileShare.None, buffer.Length, FileOptions.Asynchronous | FileOptions.SequentialScan);
+        await using var destination = _directory.OpenFile(Path.GetFileName(partPath), FileMode.Append,
+            FileAccess.Write, FileShare.None, FileOptions.Asynchronous | FileOptions.SequentialScan, buffer.Length);
 
         while (true)
         {
@@ -256,17 +268,17 @@ public sealed class PartialDownloadStore
 
     private async Task<PartialDownloadState?> LoadCoreAsync(Guid requestId, CancellationToken cancellationToken)
     {
-        EnsureRootIsNotLinkOrReparsePoint();
         var metadataPath = GetMetadataPath(requestId);
         var partPath = GetPartialPath(requestId);
-        EnsureNotSymbolicLink(metadataPath);
-        EnsureNotSymbolicLink(partPath);
-        if (!File.Exists(metadataPath) || !File.Exists(partPath)) return null;
+        var metadataName = Path.GetFileName(metadataPath);
+        var partName = Path.GetFileName(partPath);
+        if (!ContainsEntry(metadataName) || !ContainsEntry(partName)) return null;
 
-        await using var input = new FileStream(metadataPath, FileMode.Open, FileAccess.Read, FileShare.Read,
-            4096, FileOptions.Asynchronous | FileOptions.SequentialScan);
+        await using var input = _directory.OpenFile(metadataName, FileMode.Open, FileAccess.Read, FileShare.Read,
+            FileOptions.Asynchronous | FileOptions.SequentialScan, 4096);
         var state = await JsonSerializer.DeserializeAsync<PartialDownloadState>(
             input, JsonOptions, cancellationToken).ConfigureAwait(false);
+        await using var partial = _directory.OpenFile(partName, FileMode.Open, FileAccess.Read, FileShare.Read, bufferSize: 1);
         if (state is null || state.RequestId != requestId ||
             string.IsNullOrWhiteSpace(state.Host) ||
             string.IsNullOrWhiteSpace(state.FileName) ||
@@ -274,7 +286,7 @@ public sealed class PartialDownloadStore
             state.Validator is null ||
             state.BytesReceived < 0 || state.TotalBytes <= 0 ||
             state.BytesReceived > state.TotalBytes ||
-            new FileInfo(partPath).Length != state.BytesReceived)
+            partial.Length != state.BytesReceived)
             throw new InvalidDataException("Partial download metadata is invalid or inconsistent.");
 
         try
@@ -292,17 +304,23 @@ public sealed class PartialDownloadStore
     /// <remarks>This is a UI hint only; LoadAsync performs full integrity and link validation.</remarks>
     public bool HasPartial(Guid requestId)
     {
-        EnsureRootIsNotLinkOrReparsePoint();
-        var partialPath = GetPartialPath(requestId);
-        var metadataPath = GetMetadataPath(requestId);
-        EnsureNotSymbolicLink(partialPath);
-        EnsureNotSymbolicLink(metadataPath);
-        return File.Exists(partialPath) && File.Exists(metadataPath);
+        var hasPartial = ContainsEntry(Path.GetFileName(GetPartialPath(requestId)));
+        var hasMetadata = ContainsEntry(Path.GetFileName(GetMetadataPath(requestId)));
+        if (hasPartial)
+        {
+            using var partial = _directory.OpenFile(Path.GetFileName(GetPartialPath(requestId)),
+                FileMode.Open, FileAccess.Read, FileShare.Read, bufferSize: 1);
+        }
+        if (hasMetadata)
+        {
+            using var metadata = _directory.OpenFile(Path.GetFileName(GetMetadataPath(requestId)),
+                FileMode.Open, FileAccess.Read, FileShare.Read, bufferSize: 1);
+        }
+        return hasPartial && hasMetadata;
     }
 
     public void Delete(Guid requestId)
     {
-        EnsureRootIsNotLinkOrReparsePoint();
         using var requestLock = AcquireRequestLock(requestId);
         TryDelete(GetPartialPath(requestId));
         TryDelete(GetMetadataPath(requestId));
@@ -313,18 +331,14 @@ public sealed class PartialDownloadStore
 
     private async Task<FileStream> AcquireRequestLockAsync(Guid requestId, CancellationToken cancellationToken)
     {
-        var path = GetLockPath(requestId);
-        EnsureRootIsNotLinkOrReparsePoint();
+        var name = Path.GetFileName(GetLockPath(requestId));
         for (var attempt = 0; ; attempt++)
         {
             cancellationToken.ThrowIfCancellationRequested();
             try
             {
-                EnsureNotSymbolicLink(path);
-                var stream = new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite,
-                    FileShare.None, 1, FileOptions.Asynchronous);
-                SetPrivateFilePermissions(path);
-                return stream;
+                return _directory.OpenFile(name, FileMode.OpenOrCreate, FileAccess.ReadWrite,
+                    FileShare.None, FileOptions.Asynchronous, 1);
             }
             catch (IOException) when (attempt < 100)
             {
@@ -335,17 +349,13 @@ public sealed class PartialDownloadStore
 
     private FileStream AcquireRequestLock(Guid requestId)
     {
-        var path = GetLockPath(requestId);
-        EnsureRootIsNotLinkOrReparsePoint();
+        var name = Path.GetFileName(GetLockPath(requestId));
         for (var attempt = 0; ; attempt++)
         {
             try
             {
-                EnsureNotSymbolicLink(path);
-                var stream = new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite,
-                    FileShare.None, 1, FileOptions.None);
-                SetPrivateFilePermissions(path);
-                return stream;
+                return _directory.OpenFile(name, FileMode.OpenOrCreate, FileAccess.ReadWrite,
+                    FileShare.None, FileOptions.None, 1);
             }
             catch (IOException) when (attempt < 100)
             {
@@ -356,73 +366,43 @@ public sealed class PartialDownloadStore
 
     private async Task SaveMetadataAsync(PartialDownloadState state, CancellationToken cancellationToken)
     {
-        EnsureRootIsNotLinkOrReparsePoint();
         var path = GetMetadataPath(state.RequestId);
-        EnsureNotSymbolicLink(path);
-        var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        var temporary = Path.GetFileName(path) + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
-            await using (var output = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write,
-                FileShare.None, 4096, FileOptions.Asynchronous | FileOptions.WriteThrough))
+            await using (var output = _directory.OpenFile(temporary, FileMode.CreateNew, FileAccess.Write,
+                FileShare.None, FileOptions.Asynchronous | FileOptions.WriteThrough, 4096))
             {
-                SetPrivateFilePermissions(temporary);
                 await JsonSerializer.SerializeAsync(output, state, JsonOptions, cancellationToken).ConfigureAwait(false);
                 await output.FlushAsync(cancellationToken).ConfigureAwait(false);
             }
-            File.Move(temporary, path, overwrite: true);
+            _directory.MoveFile(temporary, Path.GetFileName(path), overwrite: true);
         }
         finally { TryDelete(temporary); }
-    }
-
-    private static void SetPrivateFilePermissions(string path)
-    {
-        if (OperatingSystem.IsLinux())
-            File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
-    }
-
-    private static void EnsureNotSymbolicLink(string path)
-    {
-        FileSystemInfo info = new FileInfo(path);
-        info.Refresh();
-        if (info.LinkTarget is not null ||
-            (info.Exists && (info.Attributes & FileAttributes.ReparsePoint) != 0))
-            throw new System.Security.SecurityException("Private partial-download files must not be links or reparse points.");
     }
 
     private void TryDelete(string path)
     {
         try
         {
-            EnsureRootIsNotLinkOrReparsePoint();
-            FileSystemInfo info = new FileInfo(path);
-            info.Refresh();
-            if (!info.Exists && info.LinkTarget is null)
-                return;
-
-            var isLink = info.LinkTarget is not null ||
-                (info.Exists && (info.Attributes & FileAttributes.ReparsePoint) != 0);
-            if (isLink)
-            {
-                if (info.Exists && (info.Attributes & FileAttributes.Directory) != 0)
-                    Directory.Delete(path, recursive: false);
-                else
-                    File.Delete(path);
-                return;
-            }
-
-            if (info.Exists && (info.Attributes & FileAttributes.Directory) == 0)
-                File.Delete(path);
+            _directory.DeleteEntry(Path.GetFileName(path));
         }
+        catch (FileNotFoundException) { }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
+        catch (System.Security.SecurityException) { }
     }
 
-    private void EnsureRootIsNotLinkOrReparsePoint()
+    private bool ContainsEntry(string name)
     {
-        FileSystemInfo info = new DirectoryInfo(_root);
-        info.Refresh();
-        if (!info.Exists || info.LinkTarget is not null ||
-            (info.Attributes & FileAttributes.ReparsePoint) != 0)
-            throw new System.Security.SecurityException("The partial-download directory must not be a link or reparse point.");
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        return _directory.EnumerateEntries().Contains(name, StringComparer.Ordinal);
+    }
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        _directory.Dispose();
     }
 }

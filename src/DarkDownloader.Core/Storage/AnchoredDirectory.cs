@@ -25,12 +25,15 @@ internal sealed class AnchoredDirectory : IDisposable
     private const int LinuxO_NOFOLLOW = 0x20000;
     private const int LinuxO_CLOEXEC = 0x80000;
     private const int LinuxO_PATH = 0x200000;
+    private const int LinuxAT_EMPTY_PATH = 0x1000;
+    private const uint LinuxSTATX_TYPE = 0x0001;
     private const int LinuxAT_REMOVEDIR = 0x200;
     private const int LinuxLOCK_EX = 2;
     private const int LinuxLOCK_NB = 4;
 
     private const uint WindowsDelete = 0x00010000;
     private const uint WindowsListDirectory = 0x00000001;
+    private const uint WindowsAddFile = 0x00000002;
     private const uint WindowsReadAttributes = 0x00000080;
     private const uint WindowsSynchronize = 0x00100000;
     private const uint WindowsShareRead = 0x00000001;
@@ -128,6 +131,17 @@ internal sealed class AnchoredDirectory : IDisposable
         return new AnchoredDirectory(OpenLinuxDirectoryAt(_handle, name, createIfMissing: false), isWindows: false);
     }
 
+    public AnchoredDirectory Duplicate()
+    {
+        ThrowIfDisposed();
+        if (_isWindows)
+            return new AnchoredDirectory(DuplicateWindowsHandle(_handle), isWindows: true);
+
+        var fd = Native.dup(_handle.DangerousGetHandle().ToInt32());
+        if (fd < 0) ThrowLinuxError("duplicate anchored directory");
+        return new AnchoredDirectory(new SafeFileHandle((IntPtr)fd, ownsHandle: true), isWindows: false);
+    }
+
     public void CreateDirectory(string name)
     {
         ThrowIfDisposed();
@@ -160,6 +174,39 @@ internal sealed class AnchoredDirectory : IDisposable
         return _isWindows ? EnumerateWindowsEntries() : EnumerateLinuxEntries();
     }
 
+    /// <summary>Returns true only when the exact anchored child is a regular, non-link file.</summary>
+    public bool IsRegularFileEntry(string name)
+    {
+        ThrowIfDisposed();
+        ValidateComponent(name);
+        if (_isWindows)
+        {
+            using var entry = OpenWindowsEntryAt(_handle, name);
+            var attributes = GetWindowsAttributes(entry);
+            return (attributes & (WindowsFileAttributeDirectory | WindowsFileAttributeReparsePoint)) == 0;
+        }
+
+        var fd = Native.openat(_handle.DangerousGetHandle().ToInt32(), name,
+            LinuxO_PATH | LinuxO_NOFOLLOW | LinuxO_CLOEXEC, 0);
+        if (fd < 0)
+        {
+            if (Marshal.GetLastPInvokeError() == 2) throw new FileNotFoundException("Anchored entry disappeared.", name);
+            ThrowLinuxError("open entry for type verification");
+        }
+
+        using var entryHandle = new SafeFileHandle((IntPtr)fd, ownsHandle: true);
+        var statx = Marshal.AllocHGlobal(256);
+        try
+        {
+            for (var i = 0; i < 256; i++) Marshal.WriteByte(statx, i, 0);
+            if (Native.statx(fd, string.Empty, LinuxAT_EMPTY_PATH, LinuxSTATX_TYPE, statx) != 0)
+                ThrowLinuxError("verify anchored entry type");
+            var mode = unchecked((ushort)Marshal.ReadInt16(statx, 28));
+            return (mode & 0xF000) == 0x8000; // S_IFREG
+        }
+        finally { Marshal.FreeHGlobal(statx); }
+    }
+
     public void DeleteFile(string name)
     {
         ThrowIfDisposed();
@@ -177,6 +224,23 @@ internal sealed class AnchoredDirectory : IDisposable
 
         if (Native.unlinkat(_handle.DangerousGetHandle().ToInt32(), name, 0) != 0)
             ThrowLinuxError("delete anchored file entry");
+    }
+
+    public void DeleteOpenFile(FileStream stream, string name)
+    {
+        ArgumentNullException.ThrowIfNull(stream);
+        ThrowIfDisposed();
+        ValidateComponent(name);
+        if (_isWindows)
+        {
+            var attributes = GetWindowsAttributes(stream.SafeFileHandle);
+            if ((attributes & (WindowsFileAttributeDirectory | WindowsFileAttributeReparsePoint)) != 0)
+                throw new System.Security.SecurityException("Only a verified regular file may be deleted through its open handle.");
+            DeleteWindowsHandle(stream.SafeFileHandle);
+            return;
+        }
+
+        DeleteFile(name);
     }
 
     public void DeleteDirectory(string name)
@@ -257,6 +321,8 @@ internal sealed class AnchoredDirectory : IDisposable
         var safeHandle = new SafeFileHandle((IntPtr)fd, ownsHandle: true);
         try
         {
+            if (!IsLinuxRegularFd(fd))
+                throw new System.Security.SecurityException("Anchored files must be regular non-link files.");
             if (share == FileShare.None && Native.flock(fd, LinuxLOCK_EX | LinuxLOCK_NB) != 0)
                 ThrowLinuxError("lock anchored file");
             return new FileStream(safeHandle, access, bufferSize, isAsync: false);
@@ -270,8 +336,12 @@ internal sealed class AnchoredDirectory : IDisposable
 
     private IReadOnlyList<string> EnumerateLinuxEntries()
     {
-        var duplicate = Native.dup(_handle.DangerousGetHandle().ToInt32());
-        if (duplicate < 0) ThrowLinuxError("duplicate anchored directory handle");
+        // dup() shares the same open-file-description directory offset. Open "."
+        // relative to the retained descriptor instead to get an independent stream
+        // while remaining anchored to the exact same directory object.
+        var duplicate = Native.openat(_handle.DangerousGetHandle().ToInt32(), ".",
+            LinuxO_RDONLY | LinuxO_DIRECTORY | LinuxO_NOFOLLOW | LinuxO_CLOEXEC, 0);
+        if (duplicate < 0) ThrowLinuxError("open anchored directory enumeration handle");
         var dir = Native.fdopendir(duplicate);
         if (dir == IntPtr.Zero)
         {
@@ -313,12 +383,11 @@ internal sealed class AnchoredDirectory : IDisposable
 
     private FileStream OpenWindowsFile(string name, FileMode mode, FileAccess access, FileShare share, int bufferSize)
     {
-        var desired = WindowsReadAttributes | WindowsSynchronize;
+        var desired = WindowsReadAttributes | WindowsSynchronize | WindowsDelete;
         if (access is FileAccess.Read or FileAccess.ReadWrite) desired |= 0x00000001;
         if (access is FileAccess.Write or FileAccess.ReadWrite) desired |= 0x00000002;
         if (mode == FileMode.Append)
         {
-            desired &= ~0x00000002u;
             desired |= 0x00000004;
         }
         var disposition = mode switch
@@ -393,7 +462,7 @@ internal sealed class AnchoredDirectory : IDisposable
     private static SafeFileHandle OpenWindowsDirectoryAt(SafeFileHandle parent, string name, bool createIfMissing)
     {
         var handle = OpenWindowsRelative(parent, name,
-            WindowsListDirectory | WindowsReadAttributes | WindowsDelete | WindowsSynchronize,
+            WindowsListDirectory | WindowsAddFile | WindowsReadAttributes | WindowsDelete | WindowsSynchronize,
             WindowsShareRead | WindowsShareWrite | WindowsShareDelete,
             WindowsFileDirectoryFile | WindowsFileOpenReparsePoint | WindowsFileSynchronousIoNonAlert,
             createIfMissing ? 3u : 1u);
@@ -579,6 +648,20 @@ internal sealed class AnchoredDirectory : IDisposable
         _handle.Dispose();
     }
 
+    private static bool IsLinuxRegularFd(int fd)
+    {
+        var statx = Marshal.AllocHGlobal(256);
+        try
+        {
+            for (var i = 0; i < 256; i++) Marshal.WriteByte(statx, i, 0);
+            if (Native.statx(fd, string.Empty, LinuxAT_EMPTY_PATH, LinuxSTATX_TYPE, statx) != 0)
+                ThrowLinuxError("verify opened anchored file type");
+            var mode = unchecked((ushort)Marshal.ReadInt16(statx, 28));
+            return (mode & 0xF000) == 0x8000;
+        }
+        finally { Marshal.FreeHGlobal(statx); }
+    }
+
     [StructLayout(LayoutKind.Sequential)]
     private struct UnicodeString
     {
@@ -624,6 +707,8 @@ internal sealed class AnchoredDirectory : IDisposable
         internal static extern int open(string path, int flags);
         [DllImport("libc", EntryPoint = "openat", SetLastError = true)]
         internal static extern int openat(int dirfd, string path, int flags, uint mode);
+        [DllImport("libc", EntryPoint = "statx", SetLastError = true)]
+        internal static extern int statx(int dirfd, string path, int flags, uint mask, IntPtr statxBuffer);
         [DllImport("libc", EntryPoint = "mkdirat", SetLastError = true)]
         internal static extern int mkdirat(int dirfd, string path, uint mode);
         [DllImport("libc", EntryPoint = "unlinkat", SetLastError = true)]

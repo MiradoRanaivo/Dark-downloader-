@@ -45,8 +45,6 @@ public sealed class PrivateStateDirectoryTests
     [Fact]
     public void EnsureCreatedRejectsFinalDirectorySymlink()
     {
-        if (OperatingSystem.IsWindows()) return;
-
         var parent = Path.Combine(Path.GetTempPath(), "darkdl-state", Guid.NewGuid().ToString("N"));
         var target = Path.Combine(parent, "target");
         var link = Path.Combine(parent, "link");
@@ -54,7 +52,7 @@ public sealed class PrivateStateDirectoryTests
         Directory.CreateDirectory(target);
         try
         {
-            Directory.CreateSymbolicLink(link, target);
+            SymbolicLinkTestHelper.CreateDirectory(link, target);
             Assert.Throws<SecurityException>(() => PrivateStateDirectory.EnsureCreated(link));
         }
         finally
@@ -68,8 +66,6 @@ public sealed class PrivateStateDirectoryTests
     [Fact]
     public void EnsureCreatedRejectsIntermediateDirectorySymlink()
     {
-        if (OperatingSystem.IsWindows()) return;
-
         var parent = Path.Combine(Path.GetTempPath(), "darkdl-state", Guid.NewGuid().ToString("N"));
         var target = Path.Combine(parent, "target");
         var link = Path.Combine(parent, "linked-parent");
@@ -77,7 +73,7 @@ public sealed class PrivateStateDirectoryTests
         Directory.CreateDirectory(target);
         try
         {
-            Directory.CreateSymbolicLink(link, target);
+            SymbolicLinkTestHelper.CreateDirectory(link, target);
             var requested = Path.Combine(link, "state");
             Assert.Throws<SecurityException>(() => PrivateStateDirectory.EnsureCreated(requested));
             Assert.False(Directory.Exists(Path.Combine(target, "state")));

@@ -50,7 +50,6 @@ public sealed class PartialDownloadStoreTests
     [Fact]
     public async Task RejectsSymbolicLinkForPartialData()
     {
-        if (OperatingSystem.IsWindows()) return;
         var root = Path.Combine(Path.GetTempPath(), "darkdl-partial", Guid.NewGuid().ToString("N"));
         var target = Path.Combine(Path.GetTempPath(), "darkdl-target-" + Guid.NewGuid().ToString("N"));
         var id = Guid.NewGuid();
@@ -61,7 +60,7 @@ public sealed class PartialDownloadStoreTests
                 new ResumeValidator("ETag", "\"revision-1\""));
             File.Delete(store.GetPartialPath(id));
             await File.WriteAllBytesAsync(target, Array.Empty<byte>());
-            File.CreateSymbolicLink(store.GetPartialPath(id), target);
+            SymbolicLinkTestHelper.CreateFile(store.GetPartialPath(id), target);
             await Assert.ThrowsAsync<System.Security.SecurityException>(() => store.LoadAsync(id));
         }
         finally
@@ -235,7 +234,6 @@ public sealed class PartialDownloadStoreTests
     [Fact]
     public async Task DeleteRemovesPartialPathReplacedByDirectorySymbolicLinkWithoutTouchingTarget()
     {
-        if (OperatingSystem.IsWindows()) return;
         var root = Path.Combine(Path.GetTempPath(), "darkdl-partial", Guid.NewGuid().ToString("N"));
         var target = Path.Combine(Path.GetTempPath(), "darkdl-partial-target-" + Guid.NewGuid().ToString("N"));
         var id = Guid.NewGuid();
@@ -250,7 +248,7 @@ public sealed class PartialDownloadStoreTests
                 new ResumeValidator("ETag", "\"revision-1\""));
             var partialPath = store.GetPartialPath(id);
             File.Delete(partialPath);
-            Directory.CreateSymbolicLink(partialPath, target);
+            SymbolicLinkTestHelper.CreateDirectory(partialPath, target);
 
             store.Delete(id);
 
@@ -270,7 +268,6 @@ public sealed class PartialDownloadStoreTests
     [Fact]
     public async Task DeleteRemovesPartialFileSymbolicLinkWithoutDeletingItsTarget()
     {
-        if (OperatingSystem.IsWindows()) return;
         var root = Path.Combine(Path.GetTempPath(), "darkdl-partial", Guid.NewGuid().ToString("N"));
         var target = Path.Combine(Path.GetTempPath(), "darkdl-partial-target-" + Guid.NewGuid().ToString("N"));
         var id = Guid.NewGuid();
@@ -283,7 +280,7 @@ public sealed class PartialDownloadStoreTests
                 new ResumeValidator("ETag", "\"revision-1\""));
             var partialPath = store.GetPartialPath(id);
             File.Delete(partialPath);
-            File.CreateSymbolicLink(partialPath, target);
+            SymbolicLinkTestHelper.CreateFile(partialPath, target);
 
             store.Delete(id);
 

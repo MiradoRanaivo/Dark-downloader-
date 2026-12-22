@@ -87,7 +87,6 @@ public sealed class SessionDirectoryLeaseTests
     [Fact]
     public void CleanupSkipsSessionDirectoryThatIsSymbolicLink()
     {
-        if (OperatingSystem.IsWindows()) return;
         var root = Path.Combine(Path.GetTempPath(), "darkdl-session-tests", Guid.NewGuid().ToString("N"));
         var target = Path.Combine(Path.GetTempPath(), "darkdl-session-target-" + Guid.NewGuid().ToString("N"));
         var link = Path.Combine(root, Guid.NewGuid().ToString("N"));
@@ -96,10 +95,9 @@ public sealed class SessionDirectoryLeaseTests
         File.WriteAllText(Path.Combine(target, ".darkdl-session-lock"), string.Empty);
         var targetData = Path.Combine(target, "keep.txt");
         File.WriteAllText(targetData, "outside session root");
-        Directory.CreateSymbolicLink(link, target);
-
         try
         {
+            SymbolicLinkTestHelper.CreateDirectory(link, target);
             SessionDirectoryLease.CleanupOrphanedSessions(root);
 
             Assert.True(Directory.Exists(link));
@@ -117,7 +115,6 @@ public sealed class SessionDirectoryLeaseTests
     [Fact]
     public void CleanupLeavesSessionContainingNestedSymbolicLinkUntouched()
     {
-        if (OperatingSystem.IsWindows()) return;
         var root = Path.Combine(Path.GetTempPath(), "darkdl-session-tests", Guid.NewGuid().ToString("N"));
         var target = Path.Combine(Path.GetTempPath(), "darkdl-session-target-" + Guid.NewGuid().ToString("N"));
         var stale = Path.Combine(root, Guid.NewGuid().ToString("N"));
@@ -127,10 +124,9 @@ public sealed class SessionDirectoryLeaseTests
         File.WriteAllText(Path.Combine(stale, ".darkdl-session-lock"), string.Empty);
         var targetData = Path.Combine(target, "keep.txt");
         File.WriteAllText(targetData, "outside session root");
-        Directory.CreateSymbolicLink(link, target);
-
         try
         {
+            SymbolicLinkTestHelper.CreateDirectory(link, target);
             SessionDirectoryLease.CleanupOrphanedSessions(root);
 
             Assert.True(Directory.Exists(stale));
@@ -148,7 +144,6 @@ public sealed class SessionDirectoryLeaseTests
     [Fact]
     public void DisposeLeavesSessionContainingSymbolicLinkUntouched()
     {
-        if (OperatingSystem.IsWindows()) return;
         var root = Path.Combine(Path.GetTempPath(), "darkdl-session-tests", Guid.NewGuid().ToString("N"));
         var target = Path.Combine(Path.GetTempPath(), "darkdl-session-target-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
@@ -157,10 +152,9 @@ public sealed class SessionDirectoryLeaseTests
         File.WriteAllText(targetData, "outside session root");
         var session = SessionDirectoryLease.Create(root);
         var link = Path.Combine(session.DirectoryPath, "nested-link");
-        Directory.CreateSymbolicLink(link, target);
-
         try
         {
+            SymbolicLinkTestHelper.CreateDirectory(link, target);
             session.Dispose();
 
             Assert.True(Directory.Exists(session.DirectoryPath));
@@ -173,6 +167,38 @@ public sealed class SessionDirectoryLeaseTests
             if (Directory.Exists(session.DirectoryPath)) Directory.Delete(session.DirectoryPath, recursive: true);
             if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
             if (Directory.Exists(target)) Directory.Delete(target, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void DisposeAfterSessionsRootPathReplacementDoesNotTouchReplacementTarget()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "darkdl-session-tests", Guid.NewGuid().ToString("N"));
+        var movedRoot = root + "-moved";
+        var outside = Path.Combine(Path.GetTempPath(), "darkdl-session-outside-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        Directory.CreateDirectory(outside);
+        var outsideData = Path.Combine(outside, "keep.txt");
+        File.WriteAllText(outsideData, "outside session root");
+        var session = SessionDirectoryLease.Create(root);
+        var actualSessionPath = Path.Combine(movedRoot, Path.GetFileName(session.DirectoryPath));
+        File.WriteAllText(Path.Combine(session.DirectoryPath, "session-data"), "session data");
+
+        try
+        {
+            Directory.Move(root, movedRoot);
+            SymbolicLinkTestHelper.CreateDirectory(root, outside);
+
+            session.Dispose();
+
+            Assert.False(Directory.Exists(actualSessionPath));
+            Assert.Equal("outside session root", File.ReadAllText(outsideData));
+        }
+        finally
+        {
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: false);
+            if (Directory.Exists(movedRoot)) Directory.Delete(movedRoot, recursive: true);
+            if (Directory.Exists(outside)) Directory.Delete(outside, recursive: true);
         }
     }
 }

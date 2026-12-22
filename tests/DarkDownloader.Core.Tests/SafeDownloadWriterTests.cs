@@ -165,16 +165,15 @@ public sealed class SafeDownloadWriterTests
     }
 
     [Fact]
-    public async Task RejectsSymbolicLinkAsPartialSourceOnLinux()
+    public async Task RejectsSymbolicLinkAsPartialSourceOnAllPlatforms()
     {
-        if (!OperatingSystem.IsLinux()) return;
         var root = Path.Combine(Path.GetTempPath(), "darkdl-tests", Guid.NewGuid().ToString("N"));
         var source = Path.Combine(Path.GetTempPath(), $"darkdl-source-{Guid.NewGuid():N}.bin");
         var link = Path.Combine(Path.GetTempPath(), $"darkdl-link-{Guid.NewGuid():N}.bin");
         try
         {
             await File.WriteAllTextAsync(source, "partial");
-            File.CreateSymbolicLink(link, source);
+            SymbolicLinkTestHelper.CreateFile(link, source);
             await Assert.ThrowsAsync<InvalidDataException>(() =>
                 new SafeDownloadWriter(root).PublishPartialAsync(link, "published.bin", 7, 100));
         }
