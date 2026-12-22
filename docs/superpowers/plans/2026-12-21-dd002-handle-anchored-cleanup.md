@@ -77,3 +77,10 @@
 - Run `dotnet build DarkDownloader.sln --configuration Release`.
 - Inspect `git diff --check`, full diff, status, branch, and resulting commits.
 - Do not claim DD-002 fully verified unless the Windows native path is executed on a Windows runner; report any unavailable platform validation explicitly.
+
+## Execution status — Linux-first validation (2026-12-22)
+
+- Linux is the active development and CI target. The latest Ubuntu run completed the Release build and passed all 143 Core tests and both App tests.
+- Windows execution is intentionally deferred for productivity; Windows code and tests remain in the repository and have not been declared verified.
+- The CI matrix is temporarily restricted to `ubuntu-latest`. Restore `windows-latest` when the dedicated Windows follow-up begins.
+- DD-002 is validated on Linux only. Do not mark the overall plan complete until the Windows native implementation and link/reparse tests have been executed on a Windows runner.
