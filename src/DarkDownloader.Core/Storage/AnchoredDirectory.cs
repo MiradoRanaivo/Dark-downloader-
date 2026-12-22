@@ -415,7 +415,14 @@ internal sealed class AnchoredDirectory : IDisposable
             {
                 // The native handle is already opened exclusively by share mode.
             }
-            return new FileStream(handle, access, bufferSize, isAsync: false);
+            var stream = new FileStream(handle, access, bufferSize, isAsync: false);
+            // NtCreateFile grants FILE_APPEND_DATA for append handles, but the
+            // FileStream wrapper starts with a logical position of zero. Set the
+            // initial position explicitly so rollback/checkpoint logic and the
+            // first write both operate at the existing end of the partial file.
+            if (mode == FileMode.Append)
+                stream.Position = stream.Length;
+            return stream;
         }
         catch
         {
