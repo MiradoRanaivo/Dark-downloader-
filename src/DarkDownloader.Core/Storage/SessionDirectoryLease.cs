@@ -51,10 +51,7 @@ public sealed class SessionDirectoryLease : IDisposable
                 try
                 {
                     session = root.OpenDirectory(name);
-                    // Permit renaming the containing session root while the
-                    // marker remains exclusively locked against other readers/writers.
-                    marker = session.OpenFile(MarkerName, FileMode.CreateNew,
-                        FileAccess.ReadWrite, FileShare.Delete, bufferSize: 1);
+                    marker = OpenExclusiveMarker(session, FileMode.CreateNew);
                     return new SessionDirectoryLease(Path.Combine(rootPath, name), root, session, marker);
                 }
                 catch
@@ -106,8 +103,7 @@ public sealed class SessionDirectoryLease : IDisposable
                 try
                 {
                     session = root.OpenDirectory(name);
-                    marker = session.OpenFile(MarkerName, FileMode.Open,
-                        FileAccess.ReadWrite, FileShare.None, bufferSize: 1);
+                    marker = OpenExclusiveMarker(session, FileMode.Open);
                 }
                 catch (IOException)
                 {
@@ -188,6 +184,28 @@ public sealed class SessionDirectoryLease : IDisposable
         catch (UnauthorizedAccessException) { }
         catch (System.Security.SecurityException) { }
         finally { _sessionsRoot.Dispose(); }
+    }
+
+    private static FileStream OpenExclusiveMarker(AnchoredDirectory session, FileMode mode)
+    {
+        if (!OperatingSystem.IsWindows())
+            return session.OpenFile(MarkerName, mode, FileAccess.ReadWrite, FileShare.None, bufferSize: 1);
+
+        // Windows needs FILE_SHARE_DELETE on an open child file before its
+        // containing directory can be renamed. Use a byte-range lock to retain
+        // exclusive session ownership while permitting that safe rename.
+        var marker = session.OpenFile(MarkerName, mode, FileAccess.ReadWrite,
+            FileShare.ReadWrite | FileShare.Delete, bufferSize: 1);
+        try
+        {
+            marker.Lock(0, 1);
+            return marker;
+        }
+        catch
+        {
+            marker.Dispose();
+            throw;
+        }
     }
 
     private static void TryDeleteSession(AnchoredDirectory root, string name)
