@@ -51,8 +51,10 @@ public sealed class SessionDirectoryLease : IDisposable
                 try
                 {
                     session = root.OpenDirectory(name);
+                    // Permit renaming the containing session root while the
+                    // marker remains exclusively locked against other readers/writers.
                     marker = session.OpenFile(MarkerName, FileMode.CreateNew,
-                        FileAccess.ReadWrite, FileShare.None, bufferSize: 1);
+                        FileAccess.ReadWrite, FileShare.Delete, bufferSize: 1);
                     return new SessionDirectoryLease(Path.Combine(rootPath, name), root, session, marker);
                 }
                 catch
