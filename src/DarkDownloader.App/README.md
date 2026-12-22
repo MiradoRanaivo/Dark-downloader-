@@ -31,6 +31,16 @@ Cross-platform Avalonia desktop shell for Windows and Linux.
 - Direct transport DNS/IP pinning and the filesystem writer still require broader adversarial testing on Windows and Linux.
 - No OS-level kill switch is implemented. Do not interpret Direct mode as providing Tor-style anonymity or firewall leak protection.
 
+## Linux x64 package
+
+The Linux CI workflow publishes a framework-dependent `linux-x64` application artifact named `dark-downloader-linux-x64`. Download it from the successful GitHub Actions run. The target machine must have the .NET 11 runtime and the native desktop dependencies required by Avalonia installed.
+
+To publish locally from a Linux machine:
+
+```sh
+dotnet publish src/DarkDownloader.App/DarkDownloader.App.csproj --configuration Release --runtime linux-x64 --self-contained false --output dist/linux-x64
+```
+
 ## Build/run with .NET 11 SDK
 ```sh
 dotnet restore DarkDownloader.sln
