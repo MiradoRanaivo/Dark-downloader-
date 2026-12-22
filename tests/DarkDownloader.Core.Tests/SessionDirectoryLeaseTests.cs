@@ -36,6 +36,28 @@ public sealed class SessionDirectoryLeaseTests
     }
 
     [Fact]
+    public void DisposeOnAnotherThreadRemovesSession()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "darkdl-session-tests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var session = SessionDirectoryLease.Create(root);
+            Exception? failure = null;
+            var thread = new Thread(() => failure = Record.Exception(session.Dispose));
+            thread.Start();
+            thread.Join();
+
+            Assert.Null(failure);
+            Assert.False(Directory.Exists(session.DirectoryPath));
+        }
+        finally
+        {
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
     public void CleanupSkipsWhenAnotherProcessOwnsCleanupLock()
     {
         var root = Path.Combine(Path.GetTempPath(), "darkdl-session-tests", Guid.NewGuid().ToString("N"));

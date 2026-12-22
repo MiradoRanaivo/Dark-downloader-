@@ -48,6 +48,7 @@ internal sealed class AnchoredDirectory : IDisposable
     private const int WindowsFileNamesInformation = 12;
     private const int WindowsFileAttributeTagInfo = 9;
     private const int WindowsFileDispositionInfo = 4;
+    private const int WindowsFileIdInfo = 18;
     private const int StatusNoMoreFiles = unchecked((int)0x80000006);
 
     private readonly SafeFileHandle _handle;
@@ -140,6 +141,17 @@ internal sealed class AnchoredDirectory : IDisposable
         var fd = Native.dup(_handle.DangerousGetHandle().ToInt32());
         if (fd < 0) ThrowLinuxError("duplicate anchored directory");
         return new AnchoredDirectory(new SafeFileHandle((IntPtr)fd, ownsHandle: true), isWindows: false);
+    }
+
+    /// <summary>Volume serial number and file ID of this directory (Windows only).</summary>
+    public DirectoryIdentity GetIdentity()
+    {
+        ThrowIfDisposed();
+        if (!_isWindows) throw new PlatformNotSupportedException("Directory identity is only used on Windows.");
+        if (!Native.GetFileIdInfo(_handle, WindowsFileIdInfo, out var identity,
+                (uint)Marshal.SizeOf<DirectoryIdentity>()))
+            ThrowWindowsError("read anchored directory identity");
+        return identity;
     }
 
     public void CreateDirectory(string name)
@@ -768,8 +780,15 @@ internal sealed class AnchoredDirectory : IDisposable
         [DllImport("kernel32.dll", SetLastError = true)]
         internal static extern bool GetFileInformationByHandleEx(SafeFileHandle file, int fileInformationClass,
             out FileAttributeTagInfo fileInformation, uint bufferSize);
+        [DllImport("kernel32.dll", SetLastError = true, EntryPoint = "GetFileInformationByHandleEx")]
+        internal static extern bool GetFileIdInfo(SafeFileHandle file, int fileInformationClass,
+            out DirectoryIdentity fileInformation, uint bufferSize);
         [DllImport("kernel32.dll", SetLastError = true)]
         internal static extern bool SetFileInformationByHandle(SafeFileHandle file, int fileInformationClass,
             ref FileDispositionInformation fileInformation, uint bufferSize);
     }
 }
+
+/// <summary>Layout of the Win32 FILE_ID_INFO structure.</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal readonly record struct DirectoryIdentity(ulong VolumeSerialNumber, ulong FileIdLow, ulong FileIdHigh);

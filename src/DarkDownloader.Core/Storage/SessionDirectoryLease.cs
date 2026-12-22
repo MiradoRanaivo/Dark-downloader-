@@ -1,35 +1,61 @@
 namespace DarkDownloader.Core.Storage;
 
 /// <summary>
-/// Owns one uniquely named session directory using retained directory handles
-/// and keeps an exclusive marker open for the session lifetime. Cleanup only
-/// removes single entries relative to those handles; it never recursively
-/// traverses a directory tree or resolves a child path again.
+/// Owns one uniquely named session directory. Cleanup only removes single
+/// entries relative to retained directory handles; it never recursively
+/// traverses a directory tree or resolves an absolute child path again.
+///
+/// Linux keeps the session directory handle and an flock-ed marker open for the
+/// session lifetime. Windows (NTFS) refuses to rename a directory while any
+/// handle is open beneath it, so the lease retains only the sessions root
+/// handle, proves ownership with a named kernel object, and re-opens the
+/// session directory relative to the root, verifying its file identity.
 /// </summary>
 public sealed class SessionDirectoryLease : IDisposable
 {
     private const string MarkerName = ".darkdl-session-lock";
     private const string CleanupLockName = ".darkdl-cleanup-lock";
     private readonly AnchoredDirectory _sessionsRoot;
-    private readonly AnchoredDirectory _sessionDirectory;
+    private readonly AnchoredDirectory? _retainedDirectory; // Linux only
+    private readonly DirectoryIdentity _identity; // Windows only
     private readonly SessionMarkerLease _lock;
     private bool _disposed;
 
     public string DirectoryPath { get; }
 
     private SessionDirectoryLease(string directoryPath, AnchoredDirectory sessionsRoot,
-        AnchoredDirectory sessionDirectory, SessionMarkerLease sessionLock)
+        AnchoredDirectory? retainedDirectory, DirectoryIdentity identity, SessionMarkerLease sessionLock)
     {
         DirectoryPath = directoryPath;
         _sessionsRoot = sessionsRoot;
-        _sessionDirectory = sessionDirectory;
+        _retainedDirectory = retainedDirectory;
+        _identity = identity;
         _lock = sessionLock;
     }
 
     internal AnchoredDirectory OpenDirectoryHandle()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        return _sessionDirectory.Duplicate();
+        return OpenSessionDirectory();
+    }
+
+    // Returns a handle owned by the caller.
+    private AnchoredDirectory OpenSessionDirectory()
+    {
+        if (_retainedDirectory is not null) return _retainedDirectory.Duplicate();
+
+        var directory = _sessionsRoot.OpenDirectory(Path.GetFileName(DirectoryPath));
+        try
+        {
+            if (directory.GetIdentity() != _identity)
+                throw new System.Security.SecurityException("The session directory was replaced.");
+            return directory;
+        }
+        catch
+        {
+            directory.Dispose();
+            throw;
+        }
     }
 
     public static SessionDirectoryLease Create(string sessionsRoot)
@@ -51,8 +77,15 @@ public sealed class SessionDirectoryLease : IDisposable
                 try
                 {
                     session = root.OpenDirectory(name);
-                    marker = OpenExclusiveMarker(session, FileMode.CreateNew, name);
-                    return new SessionDirectoryLease(Path.Combine(rootPath, name), root, session, marker);
+                    marker = AcquireMarker(session, FileMode.CreateNew, name);
+                    DirectoryIdentity identity = default;
+                    if (OperatingSystem.IsWindows())
+                    {
+                        identity = session.GetIdentity();
+                        session.Dispose();
+                        session = null;
+                    }
+                    return new SessionDirectoryLease(Path.Combine(rootPath, name), root, session, identity, marker);
                 }
                 catch
                 {
@@ -99,11 +132,11 @@ public sealed class SessionDirectoryLease : IDisposable
                 if (!Guid.TryParseExact(name, "N", out _)) continue;
 
                 AnchoredDirectory? session = null;
-                FileStream? marker = null;
+                SessionMarkerLease? marker = null;
                 try
                 {
                     session = root.OpenDirectory(name);
-                    marker = OpenExclusiveMarker(session, FileMode.Open, name);
+                    marker = AcquireMarker(session, FileMode.Open, name);
                 }
                 catch (IOException)
                 {
@@ -136,9 +169,7 @@ public sealed class SessionDirectoryLease : IDisposable
                     {
                         session.DeleteFile(entry);
                     }
-                    session.DeleteOpenFile(marker!.Stream, MarkerName);
-                    marker!.Dispose();
-                    marker = null;
+                    session.DeleteFile(MarkerName);
                     session.Dispose();
                     session = null;
                     root.DeleteDirectory(name);
@@ -161,86 +192,66 @@ public sealed class SessionDirectoryLease : IDisposable
         _disposed = true;
         try
         {
-            var entries = _sessionDirectory.EnumerateEntries()
-                .Where(entry => !string.Equals(entry, MarkerName, StringComparison.Ordinal))
-                .ToArray();
-            if (entries.All(_sessionDirectory.IsRegularFileEntry))
+            var emptied = false;
+            using (var session = OpenSessionDirectory())
             {
-                foreach (var entry in entries) _sessionDirectory.DeleteFile(entry);
-                _sessionDirectory.DeleteOpenFile(_lock, MarkerName);
+                var entries = session.EnumerateEntries()
+                    .Where(entry => !string.Equals(entry, MarkerName, StringComparison.Ordinal))
+                    .ToArray();
+                if (entries.All(session.IsRegularFileEntry))
+                {
+                    foreach (var entry in entries) session.DeleteFile(entry);
+                    session.DeleteFile(MarkerName);
+                    emptied = true;
+                }
             }
+            _retainedDirectory?.Dispose();
+            if (emptied) _sessionsRoot.DeleteDirectory(Path.GetFileName(DirectoryPath));
         }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
         catch (System.Security.SecurityException) { }
         finally
         {
+            // Ownership is released last so a concurrent cleanup cannot race us.
+            _retainedDirectory?.Dispose();
             _lock.Dispose();
-            _sessionDirectory.Dispose();
+            _sessionsRoot.Dispose();
         }
-
-        try { _sessionsRoot.DeleteDirectory(Path.GetFileName(DirectoryPath)); }
-        catch (IOException) { }
-        catch (UnauthorizedAccessException) { }
-        catch (System.Security.SecurityException) { }
-        finally { _sessionsRoot.Dispose(); }
     }
 
-    private static SessionMarkerLease OpenExclusiveMarker(AnchoredDirectory session, FileMode mode, string sessionName)
+    // Throws IOException when another live lease owns the session.
+    private static SessionMarkerLease AcquireMarker(AnchoredDirectory session, FileMode mode, string sessionName)
     {
         if (!OperatingSystem.IsWindows())
             return new SessionMarkerLease(
                 session.OpenFile(MarkerName, mode, FileAccess.ReadWrite, FileShare.None, bufferSize: 1));
 
-        // A Windows byte-range lock prevents renaming the containing session
-        // directory. A named mutex provides cross-process exclusivity instead,
-        // while FILE_SHARE_DELETE allows the directory to be safely renamed.
-        var mutex = new Mutex(initiallyOwned: false, name: @"Local\\DarkDownloader.Session." + sessionName);
+        // Only the existence of the named object matters: it is never waited on,
+        // so unlike a Mutex it is neither re-entrant nor bound to a thread. The
+        // OS destroys it when the owning process exits, even after a crash.
+        var ownership = new Semaphore(1, 1, @"Global\DarkDownloader.Session." + sessionName, out var createdNew);
         try
         {
-            bool acquired;
-            try { acquired = mutex.WaitOne(0); }
-            catch (AbandonedMutexException) { acquired = true; }
-            if (!acquired)
-                throw new IOException("The session marker is already owned by another process.");
+            if (!createdNew)
+                throw new IOException("The session is already owned by a live lease.");
 
-            try
-            {
-                var marker = session.OpenFile(MarkerName, mode, FileAccess.ReadWrite,
-                    FileShare.ReadWrite | FileShare.Delete, bufferSize: 1);
-                return new SessionMarkerLease(marker, mutex);
-            }
-            catch
-            {
-                mutex.ReleaseMutex();
-                throw;
-            }
+            // Creates or verifies the regular marker file, then closes it at once
+            // so no handle stays open beneath the sessions root.
+            session.OpenFile(MarkerName, mode, FileAccess.ReadWrite, FileShare.None, bufferSize: 1).Dispose();
+            return new SessionMarkerLease(ownership);
         }
         catch
         {
-            mutex.Dispose();
+            ownership.Dispose();
             throw;
         }
     }
 
-    private sealed class SessionMarkerLease : IDisposable
+    // Holds the flock-ed marker stream (Linux) or the named semaphore (Windows).
+    private sealed class SessionMarkerLease(IDisposable ownership) : IDisposable
     {
-        private readonly Mutex? _mutex;
-        public FileStream Stream { get; }
-
-        public SessionMarkerLease(FileStream stream, Mutex? mutex = null)
-        {
-            Stream = stream;
-            _mutex = mutex;
-        }
-
-        public void Dispose()
-        {
-            Stream.Dispose();
-            if (_mutex is null) return;
-            try { _mutex.ReleaseMutex(); }
-            finally { _mutex.Dispose(); }
-        }
+        public void Dispose() => ownership.Dispose();
     }
 
     private static void TryDeleteSession(AnchoredDirectory root, string name)

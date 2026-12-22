@@ -15,6 +15,7 @@ public sealed record StoredDownload(string FileName, string FullPath, long Bytes
 public sealed class SafeDownloadWriter
 {
     private const int BufferSize = 64 * 1024;
+    private const int MaximumUnexplainedDenials = 32;
     private readonly string _rootDirectory;
 
     public SafeDownloadWriter(string destinationDirectory)
@@ -186,6 +187,7 @@ public sealed class SafeDownloadWriter
             ? _rootDirectory
             : _rootDirectory + Path.DirectorySeparatorChar;
 
+        var unexplainedDenials = 0;
         for (var index = 0; index < 10_000; index++)
         {
             var candidate = index == 0 ? safeName : $"{stem} ({index}){extension}";
@@ -213,10 +215,14 @@ public sealed class SafeDownloadWriter
                 // Move to the next suffix rather than relying on a racy existence check.
                 continue;
             }
-            catch (UnauthorizedAccessException) when (File.Exists(reservationPath))
+            catch (UnauthorizedAccessException) when (OperatingSystem.IsWindows() &&
+                unexplainedDenials < MaximumUnexplainedDenials)
             {
-                // Windows can report a sharing violation as access denied when
-                // another writer currently holds the existing reservation.
+                // Windows reports access denied for a reservation that another
+                // writer holds or is deleting. It may vanish before we could
+                // check for it, so do not rely on File.Exists. A real permission
+                // problem persists and is rethrown after the bounded attempts.
+                if (!File.Exists(reservationPath)) unexplainedDenials++;
                 continue;
             }
 
