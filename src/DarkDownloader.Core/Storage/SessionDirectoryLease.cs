@@ -12,13 +12,13 @@ public sealed class SessionDirectoryLease : IDisposable
     private const string CleanupLockName = ".darkdl-cleanup-lock";
     private readonly AnchoredDirectory _sessionsRoot;
     private readonly AnchoredDirectory _sessionDirectory;
-    private readonly FileStream _lock;
+    private readonly SessionMarkerLease _lock;
     private bool _disposed;
 
     public string DirectoryPath { get; }
 
     private SessionDirectoryLease(string directoryPath, AnchoredDirectory sessionsRoot,
-        AnchoredDirectory sessionDirectory, FileStream sessionLock)
+        AnchoredDirectory sessionDirectory, SessionMarkerLease sessionLock)
     {
         DirectoryPath = directoryPath;
         _sessionsRoot = sessionsRoot;
@@ -47,11 +47,11 @@ public sealed class SessionDirectoryLease : IDisposable
                 catch (IOException) { continue; }
 
                 AnchoredDirectory? session = null;
-                FileStream? marker = null;
+                SessionMarkerLease? marker = null;
                 try
                 {
                     session = root.OpenDirectory(name);
-                    marker = OpenExclusiveMarker(session, FileMode.CreateNew);
+                    marker = OpenExclusiveMarker(session, FileMode.CreateNew, name);
                     return new SessionDirectoryLease(Path.Combine(rootPath, name), root, session, marker);
                 }
                 catch
@@ -103,7 +103,7 @@ public sealed class SessionDirectoryLease : IDisposable
                 try
                 {
                     session = root.OpenDirectory(name);
-                    marker = OpenExclusiveMarker(session, FileMode.Open);
+                    marker = OpenExclusiveMarker(session, FileMode.Open, name);
                 }
                 catch (IOException)
                 {
@@ -136,7 +136,7 @@ public sealed class SessionDirectoryLease : IDisposable
                     {
                         session.DeleteFile(entry);
                     }
-                    session.DeleteOpenFile(marker!, MarkerName);
+                    session.DeleteOpenFile(marker!.Stream, MarkerName);
                     marker!.Dispose();
                     marker = null;
                     session.Dispose();
@@ -186,25 +186,60 @@ public sealed class SessionDirectoryLease : IDisposable
         finally { _sessionsRoot.Dispose(); }
     }
 
-    private static FileStream OpenExclusiveMarker(AnchoredDirectory session, FileMode mode)
+    private static SessionMarkerLease OpenExclusiveMarker(AnchoredDirectory session, FileMode mode, string sessionName)
     {
         if (!OperatingSystem.IsWindows())
-            return session.OpenFile(MarkerName, mode, FileAccess.ReadWrite, FileShare.None, bufferSize: 1);
+            return new SessionMarkerLease(
+                session.OpenFile(MarkerName, mode, FileAccess.ReadWrite, FileShare.None, bufferSize: 1));
 
-        // Windows needs FILE_SHARE_DELETE on an open child file before its
-        // containing directory can be renamed. Use a byte-range lock to retain
-        // exclusive session ownership while permitting that safe rename.
-        var marker = session.OpenFile(MarkerName, mode, FileAccess.ReadWrite,
-            FileShare.ReadWrite | FileShare.Delete, bufferSize: 1);
+        // A Windows byte-range lock prevents renaming the containing session
+        // directory. A named mutex provides cross-process exclusivity instead,
+        // while FILE_SHARE_DELETE allows the directory to be safely renamed.
+        var mutex = new Mutex(initiallyOwned: false, name: @"Local\\DarkDownloader.Session." + sessionName);
         try
         {
-            marker.Lock(0, 1);
-            return marker;
+            bool acquired;
+            try { acquired = mutex.WaitOne(0); }
+            catch (AbandonedMutexException) { acquired = true; }
+            if (!acquired)
+                throw new IOException("The session marker is already owned by another process.");
+
+            try
+            {
+                var marker = session.OpenFile(MarkerName, mode, FileAccess.ReadWrite,
+                    FileShare.ReadWrite | FileShare.Delete, bufferSize: 1);
+                return new SessionMarkerLease(marker, mutex);
+            }
+            catch
+            {
+                mutex.ReleaseMutex();
+                throw;
+            }
         }
         catch
         {
-            marker.Dispose();
+            mutex.Dispose();
             throw;
+        }
+    }
+
+    private sealed class SessionMarkerLease : IDisposable
+    {
+        private readonly Mutex? _mutex;
+        public FileStream Stream { get; }
+
+        public SessionMarkerLease(FileStream stream, Mutex? mutex = null)
+        {
+            Stream = stream;
+            _mutex = mutex;
+        }
+
+        public void Dispose()
+        {
+            Stream.Dispose();
+            if (_mutex is null) return;
+            try { _mutex.ReleaseMutex(); }
+            finally { _mutex.Dispose(); }
         }
     }
 
