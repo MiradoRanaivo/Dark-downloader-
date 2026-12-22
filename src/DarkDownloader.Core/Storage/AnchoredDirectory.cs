@@ -323,7 +323,11 @@ internal sealed class AnchoredDirectory : IDisposable
         {
             if (!IsLinuxRegularFd(fd))
                 throw new System.Security.SecurityException("Anchored files must be regular non-link files.");
-            if (share == FileShare.None && Native.flock(fd, LinuxLOCK_EX | LinuxLOCK_NB) != 0)
+            // A delete-only share mode still denies every other read/write
+            // open, so it must retain the same exclusive lock semantics as
+            // FileShare.None while allowing the containing directory to move.
+            if (!share.HasFlag(FileShare.Read) && !share.HasFlag(FileShare.Write) &&
+                Native.flock(fd, LinuxLOCK_EX | LinuxLOCK_NB) != 0)
                 ThrowLinuxError("lock anchored file");
             return new FileStream(safeHandle, access, bufferSize, isAsync: false);
         }
@@ -400,9 +404,9 @@ internal sealed class AnchoredDirectory : IDisposable
             FileMode.Append => 3u,
             _ => throw new ArgumentOutOfRangeException(nameof(mode))
         };
-        var shareFlags = WindowsShareRead | (share.HasFlag(FileShare.Write) ? WindowsShareWrite : 0) |
+        var shareFlags = (share.HasFlag(FileShare.Read) ? WindowsShareRead : 0) |
+                         (share.HasFlag(FileShare.Write) ? WindowsShareWrite : 0) |
                          (share.HasFlag(FileShare.Delete) ? WindowsShareDelete : 0);
-        if (share.HasFlag(FileShare.Read)) shareFlags |= WindowsShareRead;
         var handle = OpenWindowsRelative(_handle, name, desired, shareFlags,
             WindowsFileOpenReparsePoint | WindowsFileNonDirectoryFile | WindowsFileSynchronousIoNonAlert,
             disposition);
