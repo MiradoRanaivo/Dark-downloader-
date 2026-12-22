@@ -213,6 +213,12 @@ public sealed class SafeDownloadWriter
                 // Move to the next suffix rather than relying on a racy existence check.
                 continue;
             }
+            catch (UnauthorizedAccessException) when (File.Exists(reservationPath))
+            {
+                // Windows can report a sharing violation as access denied when
+                // another writer currently holds the existing reservation.
+                continue;
+            }
 
             try
             {
